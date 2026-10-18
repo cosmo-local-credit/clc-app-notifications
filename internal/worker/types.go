@@ -84,11 +84,12 @@ type (
 		directory core.Directory
 		client    *cyclone.Client
 
-		tryInApp  *cyclone.Step[FanoutInput, InAppResult]
-		dispatch  *cyclone.Step[cyclone.Tuple2[InAppResult, cyclone.AnyResult[DisplayAck]], DispatchResult]
-		sendPush  *cyclone.Action[DeliveryInput]
-		reconcile *cyclone.Action[struct{}]
-		delivery  *cyclone.Workflow[DeliveryInput]
-		Fanout    *cyclone.Workflow[FanoutInput]
+		tryInApp   *cyclone.Step[FanoutInput, InAppResult]
+		dispatch   *cyclone.Step[cyclone.Tuple2[InAppResult, cyclone.AnyResult[DisplayAck]], DispatchResult]
+		sendPush   *cyclone.Action[DeliveryInput]
+		reconcile  *cyclone.Action[struct{}]
+		pruneSwaps *cyclone.Action[struct{}]
+		delivery   *cyclone.Workflow[DeliveryInput]
+		Fanout     *cyclone.Workflow[FanoutInput]
 	}
 )

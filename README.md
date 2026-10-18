@@ -1,9 +1,14 @@
 # clc-notifications
 
 clc-notifications sends wallet notifications for Cosmo Local Credit (CLC).
-It reads eth-tracker transfer and swap events from NATS JetStream.
+It reads eth-tracker transfer events from NATS JetStream.
 It keeps one notification for each recipient in Postgres.
 It sends each notification in the app through Centrifugo and as Web Push.
+
+A transfer from a pool does not notify the pool owner.
+A swap payout does not notify the account that started the swap.
+A swap that pays a different account notifies that account.
+A pool transfer with no matching swap notifies after a short wait.
 
 A replayed event does not make a second notification. You can run more than
 one replica.
@@ -139,7 +144,6 @@ cookie is host-only. Browser requests need `credentials: "include"` and the
 | `POST /realtime/token`               | Get a Centrifugo token. |
 
 Each response uses the envelope in [`pkg/api`](pkg/api/api.go).
-[`patches/README.md`](patches/README.md) describes the web app changes.
 
 ### JSON structure
 
@@ -156,14 +160,13 @@ Centrifugo and Web Push messages use this body:
     "walletAddressTarget": String,
     "revision": Number,
     "voucherId": String,
-    "swapId": String,
     "registrationId": String,
     "deliveryExpiresAt": String,
 }
 ```
 
-`kind` is `voucher.received` or `swap.completed`. Only Web Push sets
-`registrationId` and `deliveryExpiresAt`.
+`kind` is `voucher.received`. Only Web Push sets `registrationId` and
+`deliveryExpiresAt`.
 
 ### Monitoring with NATS CLI
 

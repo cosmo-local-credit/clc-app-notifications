@@ -23,16 +23,20 @@ import (
 type (
 	// Config bounds tracker intake.
 	Config struct {
-		URL            string
-		Stream         string
-		Consumer       string
-		ChainID        int
-		MaxInFlight    int
-		AckWait        time.Duration
-		HandlerTimeout time.Duration
-		ResolveNak     time.Duration
-		DBNak          time.Duration
+		URL              string
+		Stream           string
+		Consumer         string
+		ChainID          int
+		MaxInFlight      int
+		AckWait          time.Duration
+		HandlerTimeout   time.Duration
+		ResolveNak       time.Duration
+		DBNak            time.Duration
+		SwapWait         time.Duration
+		SwapWaitAttempts int
 	}
+
+	payoutAction int
 
 	// Bridge consumes tracker events and submits one fanout per new notification.
 	Bridge struct {
@@ -45,6 +49,12 @@ type (
 		cfg       Config
 		now       func() time.Time
 	}
+)
+
+const (
+	payoutNotify payoutAction = iota
+	payoutIgnore
+	payoutWait
 )
 
 // New builds a bridge. Run opens NATS.
@@ -134,18 +144,48 @@ func (b *Bridge) Handle(ctx context.Context, msg *nats.Msg) {
 		b.term(msg, "invalid event", err)
 		return
 	}
+	if plan.Swap != nil {
+		b.recordSwap(ctx, msg, plan.Swap)
+		return
+	}
 	if plan.Ignore || b.ignoredTransfer(plan) {
 		b.ack(msg)
 		return
 	}
-	note, input, err := b.render(ctx, ev, plan)
+	user, err := b.directory.ApprovedByAddress(ctx, plan.Address)
 	if err != nil {
+		if core.IsPermanent(err) {
+			b.ack(msg)
+			return
+		}
 		b.lo.Warn("recipient lookup failed", "event_id", eventID(ev), "error", err)
 		b.nak(msg, b.cfg.ResolveNak)
 		return
 	}
-	if note.UserID == "" {
-		b.ack(msg)
+	if plan.Transfer != nil {
+		action, err := b.poolPayout(ctx, msg, ev, plan)
+		if err != nil {
+			b.lo.Warn("pool payout check failed", "event_id", eventID(ev), "error", err)
+			delay := b.cfg.DBNak
+			if errors.Is(err, core.ErrUnavailable) {
+				delay = b.cfg.ResolveNak
+			}
+			b.nak(msg, delay)
+			return
+		}
+		if action == payoutIgnore {
+			b.ack(msg)
+			return
+		}
+		if action == payoutWait {
+			b.nak(msg, b.cfg.SwapWait)
+			return
+		}
+	}
+	note, input, err := b.render(ctx, ev, plan, user)
+	if err != nil {
+		b.lo.Warn("notification render failed", "event_id", eventID(ev), "error", err)
+		b.nak(msg, b.cfg.DBNak)
 		return
 	}
 	if err := b.commit(ctx, note, input); err != nil {
@@ -166,14 +206,54 @@ func (b *Bridge) ignoredTransfer(plan Plan) bool {
 	return false
 }
 
-func (b *Bridge) render(ctx context.Context, ev Event, plan Plan) (store.Notification, worker.FanoutInput, error) {
-	user, err := b.directory.ApprovedByAddress(ctx, plan.Address)
-	if err != nil {
-		if core.IsPermanent(err) {
-			return store.Notification{}, worker.FanoutInput{}, nil
-		}
-		return store.Notification{}, worker.FanoutInput{}, err
+func (b *Bridge) recordSwap(ctx context.Context, msg *nats.Msg, swap *swapRecord) {
+	if err := b.pg.RecordSwap(ctx, b.pool, swap.TxHash, swap.Pool, swap.Initiator); err != nil {
+		b.lo.Warn("swap record failed", "error", err)
+		b.nak(msg, b.cfg.DBNak)
+		return
 	}
+	b.ack(msg)
+}
+
+func (b *Bridge) poolPayout(ctx context.Context, msg *nats.Msg, ev Event, plan Plan) (payoutAction, error) {
+	pool, err := b.directory.Pool(ctx, b.cfg.ChainID, plan.Transfer.From)
+	if err != nil {
+		return 0, err
+	}
+	if !pool.Known {
+		return payoutNotify, nil
+	}
+	if pool.Owner != "" && authn.SameAddress(pool.Owner, plan.Transfer.To) {
+		return payoutIgnore, nil
+	}
+	initiators, err := b.pg.SwapInitiators(ctx, b.pool, ev.TxHash, pool.Address)
+	if err != nil {
+		return 0, err
+	}
+	if len(initiators) == 0 {
+		return b.waitForSwap(msg)
+	}
+	for _, initiator := range initiators {
+		if authn.SameAddress(initiator, plan.Transfer.To) {
+			return payoutIgnore, nil
+		}
+	}
+	return payoutNotify, nil
+}
+
+// NumDelivered includes this delivery, and the attempt at the limit notifies.
+func (b *Bridge) waitForSwap(msg *nats.Msg) (payoutAction, error) {
+	meta, err := msg.Metadata()
+	if err != nil {
+		return 0, err
+	}
+	if b.cfg.SwapWaitAttempts < 1 || meta.NumDelivered >= uint64(b.cfg.SwapWaitAttempts) {
+		return payoutNotify, nil
+	}
+	return payoutWait, nil
+}
+
+func (b *Bridge) render(ctx context.Context, ev Event, plan Plan, user core.User) (store.Notification, worker.FanoutInput, error) {
 	kind, ok := b.rules.KindOf(plan.Kind)
 	if !ok {
 		return store.Notification{}, worker.FanoutInput{}, fmt.Errorf("kind %s", plan.Kind)
@@ -234,30 +314,7 @@ func (b *Bridge) copy(ctx context.Context, ev Event, plan Plan, wallet string) (
 		}
 		return data, title, body, nil
 	}
-	tokenIn, err := b.directory.Token(ctx, b.cfg.ChainID, plan.Swap.TokenIn)
-	if err != nil {
-		return data, "", "", err
-	}
-	tokenOut, err := b.directory.Token(ctx, b.cfg.ChainID, plan.Swap.TokenOut)
-	if err != nil {
-		return data, "", "", err
-	}
-	inAddr, err := authn.CanonicalAddress(plan.Swap.TokenIn)
-	if err != nil {
-		return data, "", "", err
-	}
-	outAddr, err := authn.CanonicalAddress(plan.Swap.TokenOut)
-	if err != nil {
-		return data, "", "", err
-	}
-	known := tokenIn.Known && tokenOut.Known
-	title, body := policy.SwapCopy(plan.Swap.AmountIn, tokenIn.Symbol, plan.Swap.AmountOut, tokenOut.Symbol, tokenIn.Decimals, tokenOut.Decimals, known)
-	data.SwapID = ev.TxHash
-	data.TokenIn = inAddr
-	data.TokenOut = outAddr
-	data.AmountIn = plan.Swap.AmountIn
-	data.AmountOut = plan.Swap.AmountOut
-	return data, title, body, nil
+	return data, "", "", fmt.Errorf("event has no transfer")
 }
 
 func (b *Bridge) commit(ctx context.Context, note store.Notification, input worker.FanoutInput) error {

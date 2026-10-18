@@ -12,15 +12,10 @@ type (
 		TargetURL           string `json:"targetUrl"`
 		WalletAddressTarget string `json:"walletAddressTarget"`
 		VoucherID           string `json:"voucherId,omitempty"`
-		SwapID              string `json:"swapId,omitempty"`
 		Amount              string `json:"amount,omitempty"`
 		Symbol              string `json:"symbol,omitempty"`
 		TxHash              string `json:"txHash,omitempty"`
 		From                string `json:"from,omitempty"`
-		TokenIn             string `json:"tokenIn,omitempty"`
-		TokenOut            string `json:"tokenOut,omitempty"`
-		AmountIn            string `json:"amountIn,omitempty"`
-		AmountOut           string `json:"amountOut,omitempty"`
 	}
 
 	// Payload is the realtime and push body. Priority is omitted on purpose.
@@ -34,7 +29,6 @@ type (
 		WalletAddressTarget string `json:"walletAddressTarget,omitempty"`
 		Revision            int64  `json:"revision"`
 		VoucherID           string `json:"voucherId,omitempty"`
-		SwapID              string `json:"swapId,omitempty"`
 		RegistrationID      string `json:"registrationId,omitempty"`
 		DeliveryExpiresAt   string `json:"deliveryExpiresAt,omitempty"`
 	}
@@ -84,7 +78,6 @@ func RealtimePayload(id, kind, title, body string, created time.Time, data Event
 		WalletAddressTarget: data.WalletAddressTarget,
 		Revision:            revision,
 		VoucherID:           data.VoucherID,
-		SwapID:              data.SwapID,
 	}
 }
 

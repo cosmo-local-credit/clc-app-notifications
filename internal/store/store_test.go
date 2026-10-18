@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,6 +189,147 @@ func TestRegisterOwnerChangeAndInbox(t *testing.T) {
 	}
 }
 
+func TestRetirementRemovesSwapsAndKeepsVouchers(t *testing.T) {
+	pg, pool := openStore(t)
+	ctx := context.Background()
+	tx := begin(t, pool)
+	reg, err := pg.Register(ctx, tx, RegisterInput{
+		DeviceID: "phone", TokenHash: bytes32(7), UserID: "10", Wallet: "0xabc", AllowCreate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	voucher := insertNote(t, pg, tx, "10", "voucher.received", "0xaaa:1", time.Unix(1_700_000_100, 0))
+	older := insertNote(t, pg, tx, "10", "swap.completed", "0xswap:1", time.Unix(1_700_000_200, 0))
+	newer := insertNote(t, pg, tx, "10", "swap.completed", "0xswap:2", time.Unix(1_700_000_300, 0))
+	other := insertNote(t, pg, tx, "11", "swap.completed", "0xswap:3", time.Unix(1_700_000_100, 0))
+	if _, _, err := pg.InsertDelivery(ctx, tx, older, "target", reg.RegistrationID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notification_receipts (notification_id, device_link_id)
+		VALUES ($1, $2)
+	`, older, reg.RegistrationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range migrationUp(t, "003_retire_swap_notifications.sql") {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("retire: %v\n%s", err, stmt)
+		}
+	}
+	var swaps, vouchers, tombstones, deliveries, receipts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE kind = 'swap.completed'`).Scan(&swaps); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE id = $1`, voucher).Scan(&vouchers); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_tombstones`).Scan(&tombstones); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_deliveries`).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_receipts`).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if swaps != 0 || vouchers != 1 || tombstones != 3 || deliveries != 0 || receipts != 0 {
+		t.Fatalf("swaps=%d vouchers=%d tombstones=%d deliveries=%d receipts=%d", swaps, vouchers, tombstones, deliveries, receipts)
+	}
+	assertDeletion := func(userID, id string, revision int64) {
+		t.Helper()
+		var deleted bool
+		err := pool.QueryRow(ctx, `
+			SELECT deleted FROM notification_changes
+			WHERE user_id = $1 AND notification_id = $2 AND revision = $3
+		`, userID, id, revision).Scan(&deleted)
+		if err != nil || !deleted {
+			t.Fatalf("change %s %s rev %d deleted=%v err=%v", userID, id, revision, deleted, err)
+		}
+	}
+	assertDeletion("10", older, 4)
+	assertDeletion("10", newer, 5)
+	assertDeletion("11", other, 2)
+	page, err := pg.InboxPage(ctx, pool, InboxQuery{UserID: "10", After: 0, Watermark: 5, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].NotificationID != voucher || page.Messages[0].Kind != "voucher.received" {
+		t.Fatalf("messages = %+v", page.Messages)
+	}
+	if len(page.Deletions) != 2 {
+		t.Fatalf("deletions = %+v", page.Deletions)
+	}
+	deleted := map[string]bool{}
+	for _, row := range page.Deletions {
+		deleted[row.NotificationID] = true
+		if row.NotificationID == voucher {
+			t.Fatal("voucher deleted")
+		}
+	}
+	if !deleted[older] || !deleted[newer] {
+		t.Fatalf("deletions = %+v", page.Deletions)
+	}
+	tx = begin(t, pool)
+	_, created, err := pg.InsertNotification(ctx, tx, Notification{
+		EventID: "0xswap:1", UserID: "10", Kind: "swap.completed", Severity: "low",
+		Title: "Swap completed", Body: "Your swap completed.", DeliveryExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil || created {
+		t.Fatalf("replay created=%v err=%v", created, err)
+	}
+	_ = tx.Rollback(ctx)
+}
+
+func insertNote(t *testing.T, pg *Store, tx pgx.Tx, userID, kind, eventID string, created time.Time) string {
+	t.Helper()
+	id, inserted, err := pg.InsertNotification(context.Background(), tx, Notification{
+		EventID: eventID, UserID: userID, Kind: kind, Severity: "low",
+		Title: "Title", Body: "Body.", DeliveryExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil || !inserted {
+		t.Fatalf("insert %s: %v %v", eventID, inserted, err)
+	}
+	if _, err := tx.Exec(context.Background(), `UPDATE notifications SET created_at = $2 WHERE id = $1`, id, created.UTC()); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func migrationUp(t *testing.T, name string) []string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(migrationsDir(t), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, found := strings.Cut(string(body), "---- create above / drop below ----")
+	if !found {
+		t.Fatal("migration separator")
+	}
+	var statements []string
+	for part := range strings.SplitSeq(up, ";") {
+		stmt := strings.TrimSpace(part)
+		if stmt == "" || commentOnly(stmt) {
+			continue
+		}
+		statements = append(statements, stmt)
+	}
+	return statements
+}
+
+func commentOnly(stmt string) bool {
+	for line := range strings.SplitSeq(stmt, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "--") {
+			return false
+		}
+	}
+	return true
+}
+
 func openStore(t *testing.T) (*Store, *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("NOTIFICATIONS_TEST_DSN")
@@ -216,7 +358,8 @@ func openStore(t *testing.T) (*Store, *pgxpool.Pool) {
 			notification_device_links,
 			notification_devices,
 			notifications,
-			notification_tombstones
+			notification_tombstones,
+			pool_swaps
 		RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}

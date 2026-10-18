@@ -132,6 +132,10 @@ func (testDirectory) Token(context.Context, int, string) (core.Token, error) {
 	return core.Token{}, nil
 }
 
+func (testDirectory) Pool(context.Context, int, string) (core.Pool, error) {
+	return core.Pool{}, nil
+}
+
 func TestMapProofError(t *testing.T) {
 	err := mapErr(store.ErrProof)
 	var failure *httpError

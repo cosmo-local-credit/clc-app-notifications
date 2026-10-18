@@ -30,7 +30,7 @@ type (
 		Kind     string
 		Severity string
 		Transfer *transferFields
-		Swap     *swapFields
+		Swap     *swapRecord
 	}
 
 	transferFields struct {
@@ -40,12 +40,11 @@ type (
 		Value    string
 	}
 
-	swapFields struct {
+	// swapRecord is stored and does not notify.
+	swapRecord struct {
+		TxHash    string
+		Pool      string
 		Initiator string
-		TokenIn   string
-		TokenOut  string
-		AmountIn  string
-		AmountOut string
 	}
 )
 
@@ -173,17 +172,18 @@ func routeSwap(ev Event) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if !hexPrefixed(initiator, 20) || !hexPrefixed(tokenIn, 20) || !hexPrefixed(tokenOut, 20) {
+	if !hexPrefixed(ev.ContractAddress, 20) || !hexPrefixed(initiator, 20) || !hexPrefixed(tokenIn, 20) || !hexPrefixed(tokenOut, 20) {
 		return Plan{}, fmt.Errorf("swap address")
 	}
 	if !positiveInteger(amountIn) || !positiveInteger(amountOut) {
 		return Plan{}, fmt.Errorf("swap amount")
 	}
 	return Plan{
-		Address:  initiator,
-		Kind:     "swap.completed",
-		Severity: "low",
-		Swap:     &swapFields{Initiator: initiator, TokenIn: tokenIn, TokenOut: tokenOut, AmountIn: amountIn, AmountOut: amountOut},
+		Swap: &swapRecord{
+			TxHash:    strings.ToLower(ev.TxHash),
+			Pool:      strings.ToLower(ev.ContractAddress),
+			Initiator: strings.ToLower(initiator),
+		},
 	}, nil
 }
 

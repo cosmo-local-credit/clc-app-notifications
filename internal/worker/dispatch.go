@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 func (w *Worker) Dispatch(ctx cyclone.Context, in InAppResult, _ cyclone.AnyResult[DisplayAck]) (DispatchResult, error) {
 	result := DispatchResult{NotificationID: in.NotificationID}
 	note, err := w.pg.LoadNotification(ctx, w.pool, in.NotificationID)
+	if errors.Is(err, store.ErrNotFound) {
+		result.Reason = "retired"
+		return result, nil
+	}
 	if err != nil {
 		return result, err
 	}
@@ -40,6 +45,10 @@ func (w *Worker) Dispatch(ctx cyclone.Context, in InAppResult, _ cyclone.AnyResu
 		return result, nil
 	}
 	displayed, err := w.pg.LockNotificationState(ctx, ctx.CompletionTx(), note.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		result.Reason = "retired"
+		return result, nil
+	}
 	if err != nil {
 		return result, err
 	}

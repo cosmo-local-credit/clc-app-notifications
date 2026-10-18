@@ -96,16 +96,14 @@ clock_skew = "2m"
 display_wait = "15s"
 alert_lifetime = "1h"
 
-[policy.swap_completed]
-display_wait = "5s"
-alert_lifetime = "15m"
-
 [bridge]
 max_in_flight = 4
 ack_wait = "30s"
 handler_timeout = "20s"
 resolve_nak = "5s"
 db_nak = "2s"
+swap_wait = "2s"
+swap_wait_attempts = 5
 
 [cyclone]
 tx_slots = 8
@@ -144,6 +142,20 @@ enroll_per_minute = 20
 	}
 	if cfg.Core.DSN != "postgres://core" || cfg.Policy.VoucherReceived.DisplayWait != 15*time.Second {
 		t.Fatalf("cfg = %+v", cfg)
+	}
+	if cfg.Bridge.SwapWait != 2*time.Second || cfg.Bridge.SwapWaitAttempts != 5 {
+		t.Fatalf("swap wait = %s %d", cfg.Bridge.SwapWait, cfg.Bridge.SwapWaitAttempts)
+	}
+	bad := strings.Replace(body, `swap_wait = "2s"`, `swap_wait = "0s"`, 1)
+	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadConfig(NewLogger(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseConfig(loaded); err == nil {
+		t.Fatal("swap_wait")
 	}
 	if !OriginAllowed("http://app.localhost:3000", []string{"http://*.localhost:3000"}) {
 		t.Fatal("wildcard origin")

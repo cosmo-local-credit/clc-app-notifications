@@ -52,6 +52,9 @@ type (
 		LatestChange               string `query:"latest-change"`
 		NotificationsByIDs         string `query:"notifications-by-ids"`
 		ReceiptsForLink            string `query:"receipts-for-link"`
+		InsertPoolSwap             string `query:"insert-pool-swap"`
+		SwapInitiators             string `query:"swap-initiators"`
+		DeleteOldSwaps             string `query:"delete-old-swaps"`
 	}
 )
 

@@ -35,6 +35,8 @@ func New(o Opts) *Worker {
 		}))
 	w.reconcile = cyclone.NewAction("notification.reconcile", w.Reconcile,
 		cyclone.WithQueue("maintenance"), cyclone.WithMaxAttempts(5), cyclone.WithTimeout(10*time.Second))
+	w.pruneSwaps = cyclone.NewAction("notification.prune_swaps", w.PruneSwaps,
+		cyclone.WithQueue("maintenance"), cyclone.WithMaxAttempts(5), cyclone.WithTimeout(30*time.Second))
 	w.Fanout = cyclone.Define("notification.fanout", w.buildFanout)
 	w.delivery = cyclone.Define("notification.delivery", func(b *cyclone.Builder, in DeliveryInput) error {
 		w.sendPush.Do(b, cyclone.Lit(in), cyclone.ID("send"))
@@ -43,7 +45,7 @@ func New(o Opts) *Worker {
 	return w
 }
 
-// Bootstrap migrates, constructs the Cyclone client, and validates both severities.
+// Bootstrap migrates, constructs the Cyclone client, and validates the fanout.
 func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapOpts) error {
 	if pool == nil || w.pg == nil || w.Fanout == nil {
 		return fmt.Errorf("worker is incomplete")
@@ -66,7 +68,7 @@ func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapO
 			return fmt.Errorf("worker counts must be positive")
 		}
 		opts = append(opts,
-			cyclone.WithHandlers(w.tryInApp, w.dispatch, w.sendPush, w.reconcile),
+			cyclone.WithHandlers(w.tryInApp, w.dispatch, w.sendPush, w.reconcile, w.pruneSwaps),
 			cyclone.WithWorkerQueues(map[string]int{
 				"realtime":    o.RealtimeWorkers,
 				"push":        o.PushWorkers,
@@ -86,13 +88,10 @@ func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapO
 		return err
 	}
 	w.client = client
-	for _, sample := range []FanoutInput{
-		{NotificationID: "example", UserID: "example", Severity: "medium", AckWait: 15 * time.Second},
-		{NotificationID: "example", UserID: "example", Severity: "low", AckWait: 5 * time.Second},
-	} {
-		if err := w.Fanout.Validate(ctx, client, sample); err != nil {
-			return err
-		}
+	if err := w.Fanout.Validate(ctx, client, FanoutInput{
+		NotificationID: "example", UserID: "example", Severity: "medium", AckWait: 15 * time.Second,
+	}); err != nil {
+		return err
 	}
 	if o.Handlers {
 		if err := w.delivery.Validate(ctx, client, DeliveryInput{DeliveryID: "example"}); err != nil {
@@ -102,6 +101,11 @@ func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapO
 			cyclone.WithScheduleID("notification.reconcile"))
 		if err != nil {
 			return fmt.Errorf("schedule delivery reconciliation: %w", err)
+		}
+		_, err = cyclone.ScheduleAction(ctx, client, "@daily", w.pruneSwaps, struct{}{},
+			cyclone.WithScheduleID("notification.prune_swaps"))
+		if err != nil {
+			return fmt.Errorf("schedule swap prune: %w", err)
 		}
 	}
 	return nil

@@ -168,8 +168,15 @@ func TestBootstrapMaintainsOneReconciliationSchedule(t *testing.T) {
 		})
 	}
 	schedules, err := f.env.Client().Schedules(t.Context())
-	if err != nil || len(schedules) != 1 || schedules[0].ID != "notification.reconcile" {
-		t.Fatalf("schedules = %+v, %v", schedules, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, schedule := range schedules {
+		got[schedule.ID]++
+	}
+	if got["notification.reconcile"] != 1 || got["notification.prune_swaps"] != 1 || len(schedules) != 2 {
+		t.Fatalf("schedules = %+v", schedules)
 	}
 }
 
