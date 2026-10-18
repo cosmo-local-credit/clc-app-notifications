@@ -30,7 +30,8 @@ See [docker-compose.yml](docker-compose.yml) for a single instance example.
 ### 1. Get the Docker image
 
 CI publishes a `linux/amd64` image for each `v*` tag to
-`ghcr.io/cosmo-local-credit/clc-app-notifications`. The workflow reads the
+`ghcr.io/cosmo-local-credit/clc-app-notifications`, as the tag and as `latest`.
+The workflow reads the
 `CYCLONE_READ_TOKEN` secret to get the private Cyclone module.
 
 To build locally, give the token as a BuildKit secret. The token does not go
