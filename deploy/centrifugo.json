@@ -1,0 +1,29 @@
+{
+  "client": {
+    "subscribe_to_user_personal_channel": {
+      "enabled": true,
+      "personal_channel_namespace": "personal"
+    },
+    "token": {
+      "hmac_secret_key": "dev-only-centrifugo-hmac-secret-32b"
+    },
+    "allowed_origins": [
+      "http://localhost:3000"
+    ]
+  },
+  "http_api": {
+    "key": "dev-only-centrifugo-api-key"
+  },
+  "engine": {
+    "type": "memory"
+  },
+  "channel": {
+    "namespaces": [
+      {
+        "name": "personal",
+        "presence": true,
+        "allow_user_limited_channels": true
+      }
+    ]
+  }
+}

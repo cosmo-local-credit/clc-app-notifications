@@ -1,0 +1,102 @@
+[service]
+# Each role is api, bridge, or worker.
+roles = ["api", "bridge", "worker"]
+# Go duration for the shutdown wait.
+shutdown = "20s"
+
+[postgres]
+# Leave empty. Set NOTIFICATIONS_POSTGRES__DSN.
+dsn = ""
+# At least cyclone.tx_slots plus 6.
+max_conns = 20
+
+[core]
+# Leave empty. Set NOTIFICATIONS_CORE__DSN.
+dsn = ""
+# clc-core chain id. 42220 is Celo.
+chain_id = 42220
+max_conns = 4
+# Go duration for the approved-user cache.
+status_cache = "30s"
+
+[nats]
+# Leave empty. Set NOTIFICATIONS_NATS__URL.
+url = ""
+stream = "TRACKER"
+consumer = "clc-notifications"
+
+[api]
+address = ":5005"
+prod = false
+cors = ["http://localhost:3000"]
+environment = "dev"
+# Leave empty. Set NOTIFICATIONS_API__PUBLIC_KEY. PEM line breaks use \n.
+public_key = ""
+# Maximum request body, in bytes.
+max_body_bytes = 65536
+# Go duration for one request.
+request_timeout = "15s"
+trust_proxy = false
+
+[centrifugo]
+api_url = "http://127.0.0.1:8000/api"
+# Public browser endpoint. Use wss in production.
+websocket_url = "ws://localhost:8000/connection/websocket"
+# Leave empty. Set NOTIFICATIONS_CENTRIFUGO__API_KEY.
+api_key = ""
+# Leave empty. Set NOTIFICATIONS_CENTRIFUGO__HMAC_SECRET.
+hmac_secret = ""
+audience = "notifications"
+# Go duration. The session expiry can make the token shorter.
+token_ttl = "1h"
+
+[push]
+subscriber = "mailto:notifications@example.com"
+version = "v1"
+# Leave empty. Set NOTIFICATIONS_PUSH__PUBLIC_KEY and NOTIFICATIONS_PUSH__PRIVATE_KEY.
+public_key = ""
+private_key = ""
+allow_insecure_endpoints = false
+
+[policy]
+# Go duration. A later event time is malformed.
+clock_skew = "2m"
+
+[policy.voucher_received]
+display_wait = "15s"
+alert_lifetime = "1h"
+
+[policy.swap_completed]
+display_wait = "5s"
+alert_lifetime = "15m"
+
+[bridge]
+max_in_flight = 16
+# Go duration for the JetStream ack wait.
+ack_wait = "30s"
+handler_timeout = "20s"
+resolve_nak = "5s"
+db_nak = "2s"
+
+[cyclone]
+tx_slots = 8
+realtime_workers = 8
+push_workers = 8
+max_reclaims = 5
+# Go duration for terminal run retention.
+retention = "168h"
+
+[inbox]
+page_size = 50
+# Go duration for a sync cursor.
+cursor_ttl = "720h"
+feed_version = 1
+
+[devices]
+max_per_user = 10
+# Registrations per minute for one client address.
+enroll_per_minute = 20
+
+[cursor]
+# Leave empty. Set NOTIFICATIONS_CURSOR__SECRET. Minimum 32 bytes.
+secret = ""

@@ -1,0 +1,6 @@
+.env
+build/
+/clc-notifications
+*.test
+coverage.out
+CLAUDE.md

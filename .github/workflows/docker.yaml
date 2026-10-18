@@ -1,0 +1,61 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # GITHUB_TOKEN has no access to the private wafer-labs/cyclone module.
+      - name: Check the Cyclone token
+        env:
+          CYCLONE_READ_TOKEN: ${{ secrets.CYCLONE_READ_TOKEN }}
+        run: |
+          if [ -z "$CYCLONE_READ_TOKEN" ]; then
+            echo "Set CYCLONE_READ_TOKEN to a token that can read wafer-labs/cyclone." >&2
+            exit 1
+          fi
+
+      - name: Check out repo
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR Docker registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=tag
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          secrets: |
+            github_token=${{ secrets.CYCLONE_READ_TOKEN }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

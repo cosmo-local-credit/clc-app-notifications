@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: clc_notifications
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d clc_notifications"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  nats:
+    image: nats:2.11-alpine
+    restart: unless-stopped
+    command: ["-js"]
+    ports:
+      - "4222:4222"
+
+  centrifugo:
+    image: centrifugo/centrifugo:v6.9.7
+    restart: unless-stopped
+    command: ["centrifugo", "-c", "config.json"]
+    volumes:
+      - ./deploy/centrifugo.json:/centrifugo/config.json:ro
+    ports:
+      - "8000:8000"
+
+  notifications:
+    build:
+      context: .
+      secrets:
+        - github_token
+    restart: unless-stopped
+    ports:
+      - "5005:5005"
+    environment:
+      NOTIFICATIONS_POSTGRES__DSN: postgres://postgres:postgres@postgres:5432/clc_notifications?sslmode=disable
+      # Point this at the clc-core database before you use identity lookups.
+      NOTIFICATIONS_CORE__DSN: postgres://postgres:postgres@postgres:5432/clc_notifications?sslmode=disable
+      NOTIFICATIONS_NATS__URL: nats://nats:4222
+      NOTIFICATIONS_API__PUBLIC_KEY: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASdmGZ9yYWPr0JDoHZzcoBAQ00P6d2moUk6Hvh6Lq4fw=\n-----END PUBLIC KEY-----\n"
+      NOTIFICATIONS_CURSOR__SECRET: dev-only-cursor-secret-32-bytes!!
+      NOTIFICATIONS_CENTRIFUGO__API_URL: http://centrifugo:8000/api
+      NOTIFICATIONS_CENTRIFUGO__API_KEY: dev-only-centrifugo-api-key
+      NOTIFICATIONS_CENTRIFUGO__HMAC_SECRET: dev-only-centrifugo-hmac-secret-32b
+      NOTIFICATIONS_PUSH__PUBLIC_KEY: BIl14WtNMSwtw1BSHOQ8Rj1nearUH0uVtIN3GZI3rNQRy7XRXdho-b-4cKqhS7J-j6hPZ62vCClxOMvq5PM2kow
+      NOTIFICATIONS_PUSH__PRIVATE_KEY: N2Lwxb3hzUvQ6rR64rR5xIv6N_SSpxc7TXq1cLrn0Hc
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      centrifugo:
+        condition: service_started
+
+secrets:
+  github_token:
+    environment: GITHUB_TOKEN
+
+volumes:
+  postgres_data:
