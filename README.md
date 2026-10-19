@@ -25,7 +25,7 @@ One binary runs three roles. Set them in `service.roles`.
 
 - Docker
 - PostgreSQL. The tests use version 16.
-- Read access to the clc-core database
+- Read access to `public.users`, `public.vouchers`, and `public.pools` in the clc-core database
 - NATS JetStream with the `TRACKER` stream from eth-tracker
 - Centrifugo v6
 - A GitHub token that can read `github.com/wafer-labs/cyclone`
@@ -59,6 +59,15 @@ server first. The bridge makes its own durable consumer.
 
 The compose files hold development values. Do not use them in a shared
 deployment.
+
+Before upgrading an existing deployment, grant pool reads in the clc-core database:
+
+```sql
+GRANT SELECT ON public.pools TO clc_notifications_core;
+```
+
+Deploy this service before an app version that rejects `swap.completed`.
+Startup migrations retire the old swap rows before the service processes jobs.
 
 ### 3. Set the config
 
