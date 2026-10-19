@@ -68,6 +68,10 @@ func (approvedDirectory) Token(context.Context, int, string) (core.Token, error)
 	return core.Token{}, nil
 }
 
+func (approvedDirectory) Pool(context.Context, int, string) (core.Pool, error) {
+	return core.Pool{}, nil
+}
+
 func (idlePush) Send(context.Context, push.Request) (string, error) { return "", nil }
 
 func submitFanout(t *testing.T, realtime countRealtime) (*cyclonetest.Env, cyclone.RunID) {

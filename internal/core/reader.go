@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +31,19 @@ type (
 		Known    bool
 	}
 
-	// Directory resolves users and voucher metadata.
+	// Pool is one clc-core pool. Known is false when the address is not a pool.
+	Pool struct {
+		Address string
+		Owner   string
+		Known   bool
+	}
+
+	// Directory resolves users, pools, and voucher metadata.
 	Directory interface {
 		ApprovedByAddress(ctx context.Context, address string) (User, error)
 		ApprovedByID(ctx context.Context, userID string) (User, error)
 		Token(ctx context.Context, chainID int, address string) (Token, error)
+		Pool(ctx context.Context, chainID int, address string) (Pool, error)
 	}
 
 	// Reader queries clc-core. A short cache bounds repeat status checks.
@@ -47,10 +56,17 @@ type (
 		mu     sync.Mutex
 		byID   map[string]cachedUser
 		byAddr map[string]cachedUser
+		pools  map[string]cachedPool
 	}
 
 	cachedUser struct {
 		user    User
+		err     error
+		expires time.Time
+	}
+
+	cachedPool struct {
+		pool    Pool
 		err     error
 		expires time.Time
 	}
@@ -87,6 +103,7 @@ func NewReader(pool *pgxpool.Pool, chainID int, ttl time.Duration) *Reader {
 		now:     time.Now,
 		byID:    map[string]cachedUser{},
 		byAddr:  map[string]cachedUser{},
+		pools:   map[string]cachedPool{},
 	}
 }
 
@@ -117,6 +134,40 @@ func (r *Reader) ApprovedByID(ctx context.Context, userID string) (User, error) 
 	`, userID)
 	r.store(userID, user, err, false)
 	return user, err
+}
+
+// Pool returns the pool at address on chainID. A missing pool has Known false.
+func (r *Reader) Pool(ctx context.Context, chainID int, address string) (Pool, error) {
+	if chainID == 0 {
+		chainID = r.chainID
+	}
+	key := strconv.Itoa(chainID) + ":" + strings.ToLower(strings.TrimSpace(address))
+	if item, ok := r.cachedPool(key); ok {
+		return item.pool, item.err
+	}
+	pool, err := r.lookupPool(ctx, chainID, address)
+	r.storePool(key, pool, err)
+	return pool, err
+}
+
+func (r *Reader) lookupPool(ctx context.Context, chainID int, address string) (Pool, error) {
+	row := r.pool.QueryRow(ctx, `
+		SELECT lower(address), lower(COALESCE(owner_address, ''))
+		FROM pools
+		WHERE lower(address) = lower($1)
+		  AND ($2 = 0 OR chain_id = $2)
+		ORDER BY id
+		LIMIT 1
+	`, address, chainID)
+	var pool Pool
+	if err := row.Scan(&pool.Address, &pool.Owner); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Pool{}, nil
+		}
+		return Pool{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	pool.Known = true
+	return pool, nil
 }
 
 // Token returns catalogue metadata. A missing row is a zero Token and a nil error.
@@ -175,9 +226,10 @@ func (r *Reader) store(key string, user User, err error, byAddress bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.byID)+len(r.byAddr) > cacheCap {
+	if len(r.byID)+len(r.byAddr)+len(r.pools) > cacheCap {
 		clear(r.byID)
 		clear(r.byAddr)
+		clear(r.pools)
 	}
 	item := cachedUser{user: user, err: err, expires: r.now().Add(r.ttl)}
 	if byAddress {
@@ -185,4 +237,28 @@ func (r *Reader) store(key string, user User, err error, byAddress bool) {
 		return
 	}
 	r.byID[key] = item
+}
+
+func (r *Reader) cachedPool(key string) (cachedPool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	item, ok := r.pools[key]
+	if !ok || !r.now().Before(item.expires) {
+		return cachedPool{}, false
+	}
+	return item, true
+}
+
+func (r *Reader) storePool(key string, pool Pool, err error) {
+	if errors.Is(err, ErrUnavailable) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.byID)+len(r.byAddr)+len(r.pools) > cacheCap {
+		clear(r.byID)
+		clear(r.byAddr)
+		clear(r.pools)
+	}
+	r.pools[key] = cachedPool{pool: pool, err: err, expires: r.now().Add(r.ttl)}
 }

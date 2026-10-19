@@ -66,10 +66,6 @@ clock_skew = "2m"
 display_wait = "15s"
 alert_lifetime = "1h"
 
-[policy.swap_completed]
-display_wait = "5s"
-alert_lifetime = "15m"
-
 [bridge]
 max_in_flight = 16
 # Go duration for the JetStream ack wait.
@@ -77,6 +73,10 @@ ack_wait = "30s"
 handler_timeout = "20s"
 resolve_nak = "5s"
 db_nak = "2s"
+# Go duration. A pool transfer waits this long for its swap.
+swap_wait = "2s"
+# Deliveries before a pool transfer notifies without a swap.
+swap_wait_attempts = 5
 
 [cyclone]
 tx_slots = 8

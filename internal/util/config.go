@@ -110,7 +110,6 @@ type (
 	PolicyConfig struct {
 		ClockSkew       time.Duration
 		VoucherReceived KindPolicy
-		SwapCompleted   KindPolicy
 	}
 
 	// KindPolicy is the timing for one notification kind.
@@ -121,11 +120,13 @@ type (
 
 	// BridgeConfig bounds tracker intake.
 	BridgeConfig struct {
-		MaxInFlight    int
-		AckWait        time.Duration
-		HandlerTimeout time.Duration
-		ResolveNak     time.Duration
-		DBNak          time.Duration
+		MaxInFlight      int
+		AckWait          time.Duration
+		HandlerTimeout   time.Duration
+		ResolveNak       time.Duration
+		DBNak            time.Duration
+		SwapWait         time.Duration
+		SwapWaitAttempts int
 	}
 
 	// CycloneConfig sizes the worker pool. MaxConns must be at least TxSlots+6.
@@ -211,17 +212,15 @@ type (
 				DisplayWait   string `koanf:"display_wait"`
 				AlertLifetime string `koanf:"alert_lifetime"`
 			} `koanf:"voucher_received"`
-			SwapCompleted struct {
-				DisplayWait   string `koanf:"display_wait"`
-				AlertLifetime string `koanf:"alert_lifetime"`
-			} `koanf:"swap_completed"`
 		} `koanf:"policy"`
 		Bridge struct {
-			MaxInFlight    int    `koanf:"max_in_flight"`
-			AckWait        string `koanf:"ack_wait"`
-			HandlerTimeout string `koanf:"handler_timeout"`
-			ResolveNak     string `koanf:"resolve_nak"`
-			DBNak          string `koanf:"db_nak"`
+			MaxInFlight      int    `koanf:"max_in_flight"`
+			AckWait          string `koanf:"ack_wait"`
+			HandlerTimeout   string `koanf:"handler_timeout"`
+			ResolveNak       string `koanf:"resolve_nak"`
+			DBNak            string `koanf:"db_nak"`
+			SwapWait         string `koanf:"swap_wait"`
+			SwapWaitAttempts int    `koanf:"swap_wait_attempts"`
 		} `koanf:"bridge"`
 		Cyclone struct {
 			TxSlots         int    `koanf:"tx_slots"`
@@ -347,7 +346,10 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 			EnrollPerMinute: raw.Devices.EnrollPerMinute,
 		},
 		Cursor: CursorConfig{Secret: raw.Cursor.Secret},
-		Bridge: BridgeConfig{MaxInFlight: raw.Bridge.MaxInFlight},
+		Bridge: BridgeConfig{
+			MaxInFlight:      raw.Bridge.MaxInFlight,
+			SwapWaitAttempts: raw.Bridge.SwapWaitAttempts,
+		},
 	}
 	var err error
 	if cfg.Service.Shutdown, err = time.ParseDuration(raw.Service.Shutdown); err != nil {
@@ -371,12 +373,6 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 	if cfg.Policy.VoucherReceived.AlertLifetime, err = time.ParseDuration(raw.Policy.VoucherReceived.AlertLifetime); err != nil {
 		return Config{}, fmt.Errorf("policy.voucher_received.alert_lifetime: %w", err)
 	}
-	if cfg.Policy.SwapCompleted.DisplayWait, err = time.ParseDuration(raw.Policy.SwapCompleted.DisplayWait); err != nil {
-		return Config{}, fmt.Errorf("policy.swap_completed.display_wait: %w", err)
-	}
-	if cfg.Policy.SwapCompleted.AlertLifetime, err = time.ParseDuration(raw.Policy.SwapCompleted.AlertLifetime); err != nil {
-		return Config{}, fmt.Errorf("policy.swap_completed.alert_lifetime: %w", err)
-	}
 	if cfg.Bridge.AckWait, err = time.ParseDuration(raw.Bridge.AckWait); err != nil {
 		return Config{}, fmt.Errorf("bridge.ack_wait: %w", err)
 	}
@@ -388,6 +384,9 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 	}
 	if cfg.Bridge.DBNak, err = time.ParseDuration(raw.Bridge.DBNak); err != nil {
 		return Config{}, fmt.Errorf("bridge.db_nak: %w", err)
+	}
+	if cfg.Bridge.SwapWait, err = time.ParseDuration(raw.Bridge.SwapWait); err != nil {
+		return Config{}, fmt.Errorf("bridge.swap_wait: %w", err)
 	}
 	if cfg.Cyclone.Retention, err = time.ParseDuration(raw.Cyclone.Retention); err != nil {
 		return Config{}, fmt.Errorf("cyclone.retention: %w", err)
@@ -432,11 +431,17 @@ func (c Config) Validate() error {
 	if c.Cyclone.TxSlots < 1 || c.Cyclone.RealtimeWorkers < 1 || c.Cyclone.PushWorkers < 1 {
 		return fmt.Errorf("cyclone worker counts must be positive")
 	}
-	if c.Policy.VoucherReceived.DisplayWait <= 0 || c.Policy.SwapCompleted.DisplayWait <= 0 {
+	if c.Policy.VoucherReceived.DisplayWait <= 0 {
 		return fmt.Errorf("display wait must be positive")
 	}
-	if c.Policy.VoucherReceived.AlertLifetime <= 0 || c.Policy.SwapCompleted.AlertLifetime <= 0 {
+	if c.Policy.VoucherReceived.AlertLifetime <= 0 {
 		return fmt.Errorf("alert lifetime must be positive")
+	}
+	if c.Bridge.SwapWait <= 0 {
+		return fmt.Errorf("bridge.swap_wait must be positive")
+	}
+	if c.Bridge.SwapWaitAttempts < 1 {
+		return fmt.Errorf("bridge.swap_wait_attempts must be positive")
 	}
 	if c.HasRole("api") {
 		if c.API.PublicKey == "" {

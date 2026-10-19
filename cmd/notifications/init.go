@@ -136,15 +136,17 @@ func initBridge() {
 	}
 	rules := policy.New(ko.Policy)
 	service := bridge.New(lo, pgPool, pg, directory, workers, rules, bridge.Config{
-		URL:            ko.NATS.URL,
-		Stream:         ko.NATS.Stream,
-		Consumer:       ko.NATS.Consumer,
-		ChainID:        ko.Core.ChainID,
-		MaxInFlight:    ko.Bridge.MaxInFlight,
-		AckWait:        ko.Bridge.AckWait,
-		HandlerTimeout: ko.Bridge.HandlerTimeout,
-		ResolveNak:     ko.Bridge.ResolveNak,
-		DBNak:          ko.Bridge.DBNak,
+		URL:              ko.NATS.URL,
+		Stream:           ko.NATS.Stream,
+		Consumer:         ko.NATS.Consumer,
+		ChainID:          ko.Core.ChainID,
+		MaxInFlight:      ko.Bridge.MaxInFlight,
+		AckWait:          ko.Bridge.AckWait,
+		HandlerTimeout:   ko.Bridge.HandlerTimeout,
+		ResolveNak:       ko.Bridge.ResolveNak,
+		DBNak:            ko.Bridge.DBNak,
+		SwapWait:         ko.Bridge.SwapWait,
+		SwapWaitAttempts: ko.Bridge.SwapWaitAttempts,
 	})
 	bridgeRun = service.Run
 }

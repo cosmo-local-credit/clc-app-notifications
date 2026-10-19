@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,6 +25,9 @@ type (
 // SendPush delivers one subscription. Provider acceptance is recorded only from queued.
 func (w *Worker) SendPush(ctx cyclone.Context, in DeliveryInput) error {
 	delivery, err := w.pg.LoadPushSend(ctx, w.pool, in.DeliveryID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -60,7 +64,7 @@ func (w *Worker) SendPush(ctx cyclone.Context, in DeliveryInput) error {
 		},
 		Payload: body,
 		TTL:     ttl,
-		Urgency: urgencyFor(delivery.Kind),
+		Urgency: "high",
 		Topic:   push.TopicFor(delivery.NotificationID),
 	})
 	if push.IsGone(err) {
@@ -97,13 +101,6 @@ func pushBody(delivery store.PushSend) ([]byte, error) {
 		payload.WalletAddressTarget = wire.DecodeEventData(delivery.Data).WalletAddressTarget
 	}
 	return json.Marshal(payload)
-}
-
-func urgencyFor(kind string) string {
-	if kind == "swap.completed" {
-		return "normal"
-	}
-	return "high"
 }
 
 func subscriptionKeys(raw json.RawMessage) (pushKeys, error) {

@@ -112,9 +112,15 @@ func TestRouteSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ev.ContractAddress = "0xABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD"
 	plan, err := Route(subjectSwap, ev, now, time.Minute)
-	if err != nil || plan.Ignore || plan.Kind != "swap.completed" || plan.Severity != "low" {
+	if err != nil || plan.Ignore || plan.Kind != "" || plan.Swap == nil {
 		t.Fatalf("swap = %+v, %v", plan, err)
+	}
+	if plan.Swap.Initiator != "0x1111111111111111111111111111111111111111" ||
+		plan.Swap.Pool != "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd" ||
+		plan.Swap.TxHash != ev.TxHash {
+		t.Fatalf("swap record = %+v", plan.Swap)
 	}
 	if _, err := Route(subjectTransfer, ev, now, time.Minute); err == nil {
 		t.Fatal("subject mismatch")

@@ -3,9 +3,11 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/core"
+	"github.com/cosmo-local-credit/clc-notifications/internal/store"
 	"github.com/cosmo-local-credit/clc-notifications/internal/wire"
 	"github.com/wafer-labs/cyclone"
 )
@@ -17,6 +19,11 @@ func (w *Worker) TryInApp(ctx cyclone.Context, in FanoutInput) (InAppResult, err
 		return out, context.Canceled
 	}
 	note, err := w.pg.LoadNotification(ctx, w.pool, in.NotificationID)
+	if errors.Is(err, store.ErrNotFound) {
+		out.Reason = "retired"
+		w.signalAbsence(ctx)
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}

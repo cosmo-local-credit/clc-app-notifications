@@ -15,7 +15,7 @@ type (
 	// Severity is the backend display-wait class. The frontend owns priority.
 	Severity string
 
-	// Policy is the configured timing for the two v1 kinds.
+	// Policy is the configured timing for voucher.received.
 	Policy struct {
 		ClockSkew time.Duration
 		Kinds     map[string]Kind
@@ -31,15 +31,11 @@ type (
 )
 
 const (
-	// SeverityLow is the swap display wait.
-	SeverityLow Severity = "low"
 	// SeverityMedium is the transfer display wait.
 	SeverityMedium Severity = "medium"
 
 	// KindVoucherReceived is an incoming token transfer.
 	KindVoucherReceived = "voucher.received"
-	// KindSwapCompleted is a completed pool swap.
-	KindSwapCompleted = "swap.completed"
 
 	// TitleLimit is the maximum title length in characters.
 	TitleLimit = 120
@@ -57,12 +53,6 @@ func New(cfg util.PolicyConfig) Policy {
 				Severity:      SeverityMedium,
 				DisplayWait:   cfg.VoucherReceived.DisplayWait,
 				AlertLifetime: cfg.VoucherReceived.AlertLifetime,
-			},
-			KindSwapCompleted: {
-				Name:          KindSwapCompleted,
-				Severity:      SeverityLow,
-				DisplayWait:   cfg.SwapCompleted.DisplayWait,
-				AlertLifetime: cfg.SwapCompleted.AlertLifetime,
 			},
 		},
 	}
@@ -104,24 +94,6 @@ func TransferCopy(amount, symbol string, decimals int, known bool) (string, stri
 	body := "You received " + rendered + " " + symbol + "."
 	if utf8.RuneCountInString(body) > BodyLimit || utf8.RuneCountInString(symbol) > 32 {
 		return title, "You received a transfer."
-	}
-	return title, body
-}
-
-// SwapCopy builds swap.completed text. Missing metadata stays generic.
-func SwapCopy(amountIn, symbolIn, amountOut, symbolOut string, decimalsIn, decimalsOut int, known bool) (string, string) {
-	const title = "Swap completed"
-	if !known {
-		return title, "Your swap completed."
-	}
-	in, errIn := FormatAmount(amountIn, decimalsIn)
-	out, errOut := FormatAmount(amountOut, decimalsOut)
-	if errIn != nil || errOut != nil {
-		return title, "Your swap completed."
-	}
-	body := "You swapped " + in + " " + symbolIn + " for " + out + " " + symbolOut + "."
-	if utf8.RuneCountInString(body) > BodyLimit {
-		return title, "Your swap completed."
 	}
 	return title, body
 }
