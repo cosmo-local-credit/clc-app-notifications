@@ -96,6 +96,16 @@ clock_skew = "2m"
 display_wait = "15s"
 alert_lifetime = "1h"
 
+[policy.messaging]
+display_wait = "10s"
+alert_lifetime = "1h"
+
+[messaging]
+enabled = false
+stream = "MESSAGING"
+consumer = "clc-notifications-messaging"
+stale_after = "10m"
+
 [bridge]
 max_in_flight = 4
 ack_wait = "30s"
@@ -145,6 +155,25 @@ enroll_per_minute = 20
 	}
 	if cfg.Bridge.SwapWait != 2*time.Second || cfg.Bridge.SwapWaitAttempts != 5 {
 		t.Fatalf("swap wait = %s %d", cfg.Bridge.SwapWait, cfg.Bridge.SwapWaitAttempts)
+	}
+	if cfg.Messaging.Enabled || cfg.Messaging.StaleAfter != 10*time.Minute || cfg.Policy.Messaging.DisplayWait != 10*time.Second {
+		t.Fatalf("messaging = %+v %+v", cfg.Messaging, cfg.Policy.Messaging)
+	}
+	t.Setenv("NOTIFICATIONS_MESSAGING__ENABLED", "true")
+	loaded, err = LoadConfig(NewLogger(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseConfig(loaded); err == nil || !strings.Contains(err.Error(), "centrifugo") {
+		t.Fatalf("messaging without centrifugo api key = %v", err)
+	}
+	t.Setenv("NOTIFICATIONS_CENTRIFUGO__API_KEY", "key")
+	loaded, err = LoadConfig(NewLogger(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = ParseConfig(loaded); err != nil || !cfg.Messaging.Enabled || cfg.Messaging.Stream != "MESSAGING" {
+		t.Fatalf("messaging enabled = %+v, %v", cfg.Messaging, err)
 	}
 	bad := strings.Replace(body, `swap_wait = "2s"`, `swap_wait = "0s"`, 1)
 	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {

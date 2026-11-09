@@ -29,6 +29,7 @@ type (
 		Postgres   PostgresConfig
 		Core       CoreConfig
 		NATS       NATSConfig
+		Messaging  MessagingConfig
 		API        APIConfig
 		Centrifugo CentrifugoConfig
 		Push       PushConfig
@@ -65,6 +66,14 @@ type (
 		URL      string
 		Stream   string
 		Consumer string
+	}
+
+	// MessagingConfig is the clc-core MESSAGING JetStream consumer. It runs in the bridge role.
+	MessagingConfig struct {
+		Enabled    bool
+		Stream     string
+		Consumer   string
+		StaleAfter time.Duration
 	}
 
 	// APIConfig is the HTTP server.
@@ -107,9 +116,11 @@ type (
 	}
 
 	// PolicyConfig holds per-kind display wait and alert lifetime.
+	// Messaging applies to every messaging kind.
 	PolicyConfig struct {
 		ClockSkew       time.Duration
 		VoucherReceived KindPolicy
+		Messaging       KindPolicy
 	}
 
 	// KindPolicy is the timing for one notification kind.
@@ -176,6 +187,12 @@ type (
 			Stream   string `koanf:"stream"`
 			Consumer string `koanf:"consumer"`
 		} `koanf:"nats"`
+		Messaging struct {
+			Enabled    bool   `koanf:"enabled"`
+			Stream     string `koanf:"stream"`
+			Consumer   string `koanf:"consumer"`
+			StaleAfter string `koanf:"stale_after"`
+		} `koanf:"messaging"`
 		API struct {
 			Address        string   `koanf:"address"`
 			Prod           bool     `koanf:"prod"`
@@ -212,6 +229,10 @@ type (
 				DisplayWait   string `koanf:"display_wait"`
 				AlertLifetime string `koanf:"alert_lifetime"`
 			} `koanf:"voucher_received"`
+			Messaging struct {
+				DisplayWait   string `koanf:"display_wait"`
+				AlertLifetime string `koanf:"alert_lifetime"`
+			} `koanf:"messaging"`
 		} `koanf:"policy"`
 		Bridge struct {
 			MaxInFlight      int    `koanf:"max_in_flight"`
@@ -308,6 +329,11 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 			Stream:   raw.NATS.Stream,
 			Consumer: raw.NATS.Consumer,
 		},
+		Messaging: MessagingConfig{
+			Enabled:  raw.Messaging.Enabled,
+			Stream:   raw.Messaging.Stream,
+			Consumer: raw.Messaging.Consumer,
+		},
 		API: APIConfig{
 			Address:      raw.API.Address,
 			Prod:         raw.API.Prod,
@@ -373,6 +399,15 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 	if cfg.Policy.VoucherReceived.AlertLifetime, err = time.ParseDuration(raw.Policy.VoucherReceived.AlertLifetime); err != nil {
 		return Config{}, fmt.Errorf("policy.voucher_received.alert_lifetime: %w", err)
 	}
+	if cfg.Policy.Messaging.DisplayWait, err = time.ParseDuration(raw.Policy.Messaging.DisplayWait); err != nil {
+		return Config{}, fmt.Errorf("policy.messaging.display_wait: %w", err)
+	}
+	if cfg.Policy.Messaging.AlertLifetime, err = time.ParseDuration(raw.Policy.Messaging.AlertLifetime); err != nil {
+		return Config{}, fmt.Errorf("policy.messaging.alert_lifetime: %w", err)
+	}
+	if cfg.Messaging.StaleAfter, err = time.ParseDuration(raw.Messaging.StaleAfter); err != nil {
+		return Config{}, fmt.Errorf("messaging.stale_after: %w", err)
+	}
 	if cfg.Bridge.AckWait, err = time.ParseDuration(raw.Bridge.AckWait); err != nil {
 		return Config{}, fmt.Errorf("bridge.ack_wait: %w", err)
 	}
@@ -437,6 +472,12 @@ func (c Config) Validate() error {
 	if c.Policy.VoucherReceived.AlertLifetime <= 0 {
 		return fmt.Errorf("alert lifetime must be positive")
 	}
+	if c.Policy.Messaging.DisplayWait <= 0 || c.Policy.Messaging.AlertLifetime <= 0 {
+		return fmt.Errorf("policy.messaging timings must be positive")
+	}
+	if c.Messaging.StaleAfter <= 0 {
+		return fmt.Errorf("messaging.stale_after must be positive")
+	}
 	if c.Bridge.SwapWait <= 0 {
 		return fmt.Errorf("bridge.swap_wait must be positive")
 	}
@@ -477,6 +518,18 @@ func (c Config) Validate() error {
 		}
 		if c.Bridge.MaxInFlight < 1 {
 			return fmt.Errorf("bridge.max_in_flight must be positive")
+		}
+		if c.Messaging.Enabled {
+			if c.Messaging.Stream == "" || c.Messaging.Consumer == "" {
+				return fmt.Errorf("messaging consumer settings are incomplete")
+			}
+			if c.Messaging.Stream == c.NATS.Stream && c.Messaging.Consumer == c.NATS.Consumer {
+				return fmt.Errorf("messaging.consumer must differ from nats.consumer")
+			}
+			// Sync publications go straight to Centrifugo from the bridge.
+			if c.Centrifugo.APIURL == "" || c.Centrifugo.APIKey == "" {
+				return fmt.Errorf("centrifugo api settings are incomplete")
+			}
 		}
 	}
 	if c.HasRole("api") && c.API.Address == "" {

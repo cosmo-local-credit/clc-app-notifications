@@ -16,6 +16,7 @@ type (
 		Symbol              string `json:"symbol,omitempty"`
 		TxHash              string `json:"txHash,omitempty"`
 		From                string `json:"from,omitempty"`
+		ConversationID      string `json:"conversationId,omitempty"`
 	}
 
 	// Payload is the realtime and push body. Priority is omitted on purpose.
@@ -29,8 +30,15 @@ type (
 		WalletAddressTarget string `json:"walletAddressTarget,omitempty"`
 		Revision            int64  `json:"revision"`
 		VoucherID           string `json:"voucherId,omitempty"`
+		ConversationID      string `json:"conversationId,omitempty"`
 		RegistrationID      string `json:"registrationId,omitempty"`
 		DeliveryExpiresAt   string `json:"deliveryExpiresAt,omitempty"`
+	}
+
+	// SyncPublication tells a client to refetch a conversation. It is not a notification.
+	SyncPublication struct {
+		Type           string `json:"type"`
+		ConversationID int64  `json:"conversationId"`
 	}
 
 	// Deletion is one removed inbox id at a revision.
@@ -56,6 +64,11 @@ type (
 	}
 )
 
+const (
+	// SyncTypeMessaging marks a messaging sync publication.
+	SyncTypeMessaging = "messaging"
+)
+
 // DecodeEventData reads the stored jsonb object.
 func DecodeEventData(raw json.RawMessage) EventData {
 	var data EventData
@@ -78,7 +91,14 @@ func RealtimePayload(id, kind, title, body string, created time.Time, data Event
 		WalletAddressTarget: data.WalletAddressTarget,
 		Revision:            revision,
 		VoucherID:           data.VoucherID,
+		ConversationID:      data.ConversationID,
 	}
+}
+
+// MessagingSync is the publication for an audience member who gets no notification.
+// Conversation 0 means the change has no conversation, such as a block.
+func MessagingSync(conversationID int64) SyncPublication {
+	return SyncPublication{Type: SyncTypeMessaging, ConversationID: conversationID}
 }
 
 // PushPayload adds the captured registration and the fixed alert deadline.
