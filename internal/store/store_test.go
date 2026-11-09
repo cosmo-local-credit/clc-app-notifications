@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -395,4 +397,144 @@ func migrationsDir(t *testing.T) string {
 		t.Fatal("caller")
 	}
 	return filepath.Join(filepath.Dir(file), "..", "..", "migrations")
+}
+
+func TestDeclareKindsAdvancesEpochOnlyOnGrowth(t *testing.T) {
+	pg, pool := openStore(t)
+	ctx := t.Context()
+	tx := begin(t, pool)
+	if _, err := pg.Register(ctx, tx, RegisterInput{
+		DeviceID: "phone", TokenHash: bytes32(7), UserID: "42", Wallet: "0xabc", AllowCreate: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v1 := []string{"offramp.completed", "voucher.received"}
+	got, err := pg.DeclareKinds(ctx, tx, "phone", v1)
+	if err != nil || got.Epoch != 0 || len(got.Kinds) != 2 {
+		t.Fatalf("default = %+v, %v", got, err)
+	}
+	grown := []string{"message.received", "offramp.completed", "voucher.received"}
+	got, err = pg.DeclareKinds(ctx, tx, "phone", grown)
+	if err != nil || got.Epoch != 1 || len(got.Kinds) != 3 {
+		t.Fatalf("grown = %+v, %v", got, err)
+	}
+	if got, err = pg.DeclareKinds(ctx, tx, "phone", grown); err != nil || got.Epoch != 1 {
+		t.Fatalf("repeat = %+v, %v", got, err)
+	}
+	if got, err = pg.DeclareKinds(ctx, tx, "phone", v1); err != nil || got.Epoch != 1 || len(got.Kinds) != 2 {
+		t.Fatalf("shrunk = %+v, %v", got, err)
+	}
+	if got, err = pg.DeclareKinds(ctx, tx, "phone", grown); err != nil || got.Epoch != 2 {
+		t.Fatalf("regrown = %+v, %v", got, err)
+	}
+	if _, err := pg.DeclareKinds(ctx, tx, "missing", v1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing device = %v", err)
+	}
+}
+
+func TestKindGateFiltersInboxAndPush(t *testing.T) {
+	pg, pool := openStore(t)
+	ctx := t.Context()
+	tx := begin(t, pool)
+	for _, device := range []string{"old", "new"} {
+		if _, err := pg.Register(ctx, tx, RegisterInput{
+			DeviceID: device, TokenHash: bytes32(7), UserID: "42", Wallet: "0xabc", AllowCreate: true, MaxPerUser: 10,
+			Subscription: &SubscriptionInput{Endpoint: "https://push.example/" + device, P256dh: "k", Auth: "a", VAPIDVersion: "v1"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"helpdesk.reply", "message.accepted", "message.received", "message.request", "offramp.completed", "voucher.received"}
+	if _, err := pg.DeclareKinds(ctx, tx, "new", all); err != nil {
+		t.Fatal(err)
+	}
+	voucher := insertNote(t, pg, tx, "42", "voucher.received", "0xaaa:1", time.Unix(1_700_000_100, 0))
+	message := insertNote(t, pg, tx, "42", "message.received", "messaging:1", time.Unix(1_700_000_200, 0))
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		kind    string
+		devices []string
+	}{
+		{kind: "voucher.received", devices: []string{"new", "old"}},
+		{kind: "message.received", devices: []string{"new"}},
+	} {
+		subs, err := pg.EligibleSubscriptions(ctx, pool, "42", tc.kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, sub := range subs {
+			got = append(got, strings.TrimPrefix(sub.Endpoint, "https://push.example/"))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.devices) {
+			t.Fatalf("%s targets = %v", tc.kind, got)
+		}
+	}
+	head, err := pg.SyncHead(ctx, pool, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(kinds []string) []string {
+		t.Helper()
+		page, err := pg.InboxPage(ctx, pool, InboxQuery{UserID: "42", Watermark: head, Limit: 50, Kinds: kinds})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Deletions) != 0 || page.LastRevision != head {
+			t.Fatalf("page = %+v", page)
+		}
+		var out []string
+		for _, msg := range page.Messages {
+			out = append(out, msg.NotificationID)
+		}
+		return out
+	}
+	if got := ids([]string{"offramp.completed", "voucher.received"}); !slices.Equal(got, []string{voucher}) {
+		t.Fatalf("v1 inbox = %v", got)
+	}
+	if got := ids(all); !slices.Equal(got, []string{voucher, message}) {
+		t.Fatalf("declared inbox = %v", got)
+	}
+}
+
+func TestPushSendSuppressesUndeclaredKind(t *testing.T) {
+	pg, pool := openStore(t)
+	ctx := t.Context()
+	tx := begin(t, pool)
+	reg, err := pg.Register(ctx, tx, RegisterInput{
+		DeviceID: "phone", TokenHash: bytes32(7), UserID: "42", Wallet: "0xabc", AllowCreate: true,
+		Subscription: &SubscriptionInput{Endpoint: "https://push.example/phone", P256dh: "k", Auth: "a", VAPIDVersion: "v1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs, err := pg.EligibleSubscriptions(ctx, tx, "42", "voucher.received")
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subs = %v, %v", subs, err)
+	}
+	id := insertNote(t, pg, tx, "42", "message.received", "messaging:2", time.Now())
+	deliveryID, _, err := pg.InsertDelivery(ctx, tx, id, reg.RegistrationID+":"+subs[0].SubscriptionID, reg.RegistrationID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send, err := pg.LoadPushSend(ctx, tx, deliveryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, stop := send.StopStatus(time.Now()); send.KindDeclared || !stop || status != "suppressed" {
+		t.Fatalf("undeclared = %v %s %v", send.KindDeclared, status, stop)
+	}
+	if _, err := pg.DeclareKinds(ctx, tx, "phone", []string{"message.received", "voucher.received"}); err != nil {
+		t.Fatal(err)
+	}
+	send, err = pg.LoadPushSend(ctx, tx, deliveryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, stop := send.StopStatus(time.Now()); !send.KindDeclared || stop {
+		t.Fatalf("declared = %v %s %v", send.KindDeclared, status, stop)
+	}
 }

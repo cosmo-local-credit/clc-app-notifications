@@ -35,6 +35,8 @@ type (
 		DisableSubscription        string `query:"disable-subscription"`
 		ActiveEndpointOwner        string `query:"active-endpoint-owner"`
 		ActiveDeviceSubscription   string `query:"active-device-subscription"`
+		SelectDeviceKinds          string `query:"select-device-kinds"`
+		UpdateDeviceKinds          string `query:"update-device-kinds"`
 		InsertDelivery             string `query:"insert-delivery"`
 		SetDeliveryRun             string `query:"set-delivery-run"`
 		LoadPushDelivery           string `query:"load-push-delivery"`

@@ -154,6 +154,23 @@ cookie is host-only. Browser requests need `credentials: "include"` and the
 
 Each response uses the envelope in [`pkg/api`](pkg/api/api.go).
 
+### Kinds a device can parse
+
+`devices/register`, `devices/refresh-subscription`, and `inbox/sync` take an
+optional `kinds` array: the notification kinds the client build can parse.
+The service stores the set for each installation.
+
+- A request without `kinds` declares the v1 set, `voucher.received` and
+  `offramp.completed`. That is every client released before messaging.
+- `inbox/sync` returns only declared kinds. Web Push goes only to
+  installations that declared the notification's kind.
+- When a set gains a kind, the next sync from that installation returns
+  `resetRequired: true` and the inbox from the start, so the kinds that were
+  filtered out before arrive. A sync cursor issued before the change keeps
+  getting the reset, so a lost response does not lose it.
+- Each kind is lowercase and dot separated, at most 64 characters, and at most
+  64 kinds per request.
+
 ### JSON structure
 
 Centrifugo and Web Push messages use this body:

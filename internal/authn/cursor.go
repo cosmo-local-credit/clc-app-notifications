@@ -11,12 +11,14 @@ import (
 
 type (
 	// Cursor is an inbox position scoped to one environment and user.
+	// KindsEpoch is the installation's declared-kinds epoch when the cursor was issued.
 	Cursor struct {
 		Environment string
 		UserID      string
 		FeedVersion int
 		Watermark   int64
 		Revision    int64
+		KindsEpoch  int64
 		ExpiresAt   time.Time
 	}
 
@@ -26,6 +28,7 @@ type (
 		FeedVersion int    `json:"v"`
 		Watermark   int64  `json:"w"`
 		Revision    int64  `json:"r"`
+		KindsEpoch  int64  `json:"k,omitempty"`
 		ExpiresAt   int64  `json:"exp"`
 	}
 )
@@ -45,6 +48,7 @@ func IssueCursor(secret string, c Cursor) (string, error) {
 		FeedVersion: c.FeedVersion,
 		Watermark:   c.Watermark,
 		Revision:    c.Revision,
+		KindsEpoch:  c.KindsEpoch,
 		ExpiresAt:   c.ExpiresAt.Unix(),
 	}
 	raw, err := json.Marshal(payload)
@@ -85,6 +89,7 @@ func OpenCursor(secret, environment, userID string, feedVersion int, token strin
 		FeedVersion: payload.FeedVersion,
 		Watermark:   payload.Watermark,
 		Revision:    payload.Revision,
+		KindsEpoch:  payload.KindsEpoch,
 		ExpiresAt:   time.Unix(payload.ExpiresAt, 0).UTC(),
 	}
 	// A feed change is a reset, same as an expired cursor. It is not another user.

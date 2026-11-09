@@ -44,7 +44,8 @@ SELECT
     s.endpoint,
     s.keys,
     s.vapid_version,
-    s.disabled_at
+    s.disabled_at,
+    COALESCE(n.kind = ANY(dev.kinds), false)
 FROM notification_deliveries d
 JOIN notifications n ON n.id = d.notification_id
 LEFT JOIN notification_device_links l ON l.id = d.device_link_id
@@ -81,6 +82,7 @@ FROM changed JOIN notifications n ON n.id = changed.notification_id;
 
 -- name: eligible-subscriptions
 -- $1 user_id
+-- $2 kind. Only installations that declared it are eligible.
 SELECT s.id::text, l.id::text, s.endpoint, s.keys, s.vapid_version
 FROM notification_push_subscriptions s
 JOIN notification_devices d ON d.device_id = s.device_id
@@ -88,6 +90,7 @@ JOIN notification_device_links l ON l.device_id = d.device_id AND l.revoked_at I
 WHERE l.user_id = $1
   AND d.disabled_at IS NULL
   AND d.push_enabled
+  AND $2 = ANY(d.kinds)
   AND s.disabled_at IS NULL;
 
 -- name: delivery-summary

@@ -36,7 +36,7 @@ func (w *Worker) Dispatch(ctx cyclone.Context, in InAppResult, _ cyclone.AnyResu
 		}
 		return result, err
 	}
-	subs, err := w.pg.EligibleSubscriptions(ctx, w.pool, note.UserID)
+	subs, err := w.pg.EligibleSubscriptions(ctx, w.pool, note.UserID, note.Kind)
 	if err != nil {
 		return result, err
 	}
