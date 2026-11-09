@@ -14,4 +14,4 @@ test:
 	NOTIFICATIONS_TEST_DSN="$(NOTIFICATIONS_TEST_DSN)" go test -p 1 ./...
 
 test-integration:
-	go test -tags integration -count=1 -timeout 300s ./internal/worker
+	go test -tags integration -count=1 -p 1 -timeout 300s ./internal/worker ./internal/messaging

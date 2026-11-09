@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/api"
 	"github.com/cosmo-local-credit/clc-notifications/internal/bridge"
 	"github.com/cosmo-local-credit/clc-notifications/internal/centrifugo"
 	"github.com/cosmo-local-credit/clc-notifications/internal/core"
+	"github.com/cosmo-local-credit/clc-notifications/internal/messaging"
 	"github.com/cosmo-local-credit/clc-notifications/internal/policy"
 	"github.com/cosmo-local-credit/clc-notifications/internal/push"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
@@ -24,6 +27,7 @@ var (
 	pgPool      *pgxpool.Pool
 	corePool    *pgxpool.Pool
 	pg          *store.Store
+	coreReader  *core.Reader
 	directory   core.Directory
 	workers     *worker.Worker
 	httpHandler http.Handler
@@ -68,7 +72,8 @@ func initCore() {
 		fatal("core postgres", err)
 	}
 	corePool = pool
-	directory = core.NewReader(corePool, ko.Core.ChainID, ko.Core.StatusCache)
+	coreReader = core.NewReader(corePool, ko.Core.ChainID, ko.Core.StatusCache)
+	directory = coreReader
 }
 
 func initStore() {
@@ -148,7 +153,44 @@ func initBridge() {
 		SwapWait:         ko.Bridge.SwapWait,
 		SwapWaitAttempts: ko.Bridge.SwapWaitAttempts,
 	})
-	bridgeRun = service.Run
+	if !ko.Messaging.Enabled {
+		bridgeRun = service.Run
+		return
+	}
+	intake := messaging.New(messaging.Opts{
+		Logger:    lo,
+		Pool:      pgPool,
+		Store:     pg,
+		Directory: coreReader,
+		Worker:    workers,
+		Realtime:  centrifugo.New(ko.Centrifugo.APIURL, ko.Centrifugo.APIKey),
+		Rules:     rules,
+	}, messaging.Config{
+		URL:            ko.NATS.URL,
+		Stream:         ko.Messaging.Stream,
+		Consumer:       ko.Messaging.Consumer,
+		MaxInFlight:    ko.Bridge.MaxInFlight,
+		AckWait:        ko.Bridge.AckWait,
+		HandlerTimeout: ko.Bridge.HandlerTimeout,
+		ResolveNak:     ko.Bridge.ResolveNak,
+		DBNak:          ko.Bridge.DBNak,
+		StaleAfter:     ko.Messaging.StaleAfter,
+	})
+	bridgeRun = func(ctx context.Context) error {
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := intake.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				lo.Error("messaging intake stopped", "error", err)
+			}
+		})
+		wg.Go(func() {
+			if err := service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				lo.Error("bridge stopped", "error", err)
+			}
+		})
+		wg.Wait()
+		return nil
+	}
 }
 
 func newPool(dsn string, maxConns int32) (*pgxpool.Pool, error) {

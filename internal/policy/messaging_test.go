@@ -41,7 +41,7 @@ func TestSenderName(t *testing.T) {
 		"":                                 SenderFallback,
 		"   ":                              SenderFallback,
 		"bad\nname":                        SenderFallback,
-		"rtl‮eman":                         SenderFallback,
+		"rtl\u202eeman":                    SenderFallback,
 		strings.Repeat("a", senderLimit):   strings.Repeat("a", senderLimit),
 		strings.Repeat("a", senderLimit+1): SenderFallback,
 		"Ñandú Café":                       "Ñandú Café",

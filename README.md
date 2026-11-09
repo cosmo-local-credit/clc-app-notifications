@@ -1,7 +1,8 @@
 # clc-notifications
 
 clc-notifications sends wallet notifications for Cosmo Local Credit (CLC).
-It reads eth-tracker transfer events from NATS JetStream.
+It reads eth-tracker transfer events and clc-core messaging events from NATS
+JetStream.
 It keeps one notification for each recipient in Postgres.
 It sends each notification in the app through Centrifugo and as Web Push.
 
@@ -9,6 +10,9 @@ A transfer from a pool does not notify the pool owner.
 A swap payout does not notify the account that started the swap.
 A swap that pays a different account notifies that account.
 A pool transfer with no matching swap notifies after a short wait.
+
+A new message, a message request, an accepted request, and a support reply
+notify the recipient. The text names the sender, never the message.
 
 A replayed event does not make a second notification. You can run more than
 one replica.
@@ -18,7 +22,8 @@ one replica.
 One binary runs three roles. Set them in `service.roles`.
 
 - `api`: device, acknowledgment, inbox sync, and realtime token routes.
-- `bridge`: reads `TRACKER` events and stores notifications.
+- `bridge`: reads `TRACKER` events, and `MESSAGING` events when
+  `messaging.enabled` is set, and stores notifications.
 - `worker`: runs Cyclone jobs for realtime, Web Push, and reconciliation.
 
 ### Prerequisites
@@ -26,7 +31,8 @@ One binary runs three roles. Set them in `service.roles`.
 - Docker
 - PostgreSQL. The tests use version 16.
 - Read access to `public.users`, `public.vouchers`, and `public.pools` in the clc-core database
-- NATS JetStream with the `TRACKER` stream from eth-tracker
+- NATS JetStream with the `TRACKER` stream from eth-tracker, and the
+  `MESSAGING` stream from clc-core for messaging
 - Centrifugo v6
 - A GitHub token that can read `github.com/wafer-labs/cyclone`
 
@@ -89,11 +95,11 @@ Required secrets. Add the `NOTIFICATIONS_` prefix to each name.
 | --------------------------------------- | ----------- | ----- |
 | `POSTGRES__DSN`                         | all         | Notification database. Migrations run at startup. |
 | `CORE__DSN`                             | all         | clc-core database, read only. |
-| `NATS__URL`                             | bridge      | NATS server with the `TRACKER` stream. |
+| `NATS__URL`                             | bridge      | NATS server with the `TRACKER` and `MESSAGING` streams. |
 | `API__PUBLIC_KEY`                       | api         | clc-core Ed25519 public key, PEM (Privacy Enhanced Mail). Write each line break as `\n`. |
 | `CURSOR__SECRET`                        | api         | 32 bytes minimum. Use the same value on all replicas. |
 | `CENTRIFUGO__HMAC_SECRET`               | api         | Same as `client.token.hmac_secret_key` in Centrifugo. |
-| `CENTRIFUGO__API_KEY`                   | worker      | Same as `http_api.key` in Centrifugo. |
+| `CENTRIFUGO__API_KEY`                   | worker, bridge with messaging | Same as `http_api.key` in Centrifugo. |
 | `PUSH__PUBLIC_KEY`, `PUSH__PRIVATE_KEY` | api, worker | VAPID (Voluntary Application Server Identification) key pair, base64url. |
 
 To make a cursor secret and a VAPID key pair:
@@ -113,7 +119,8 @@ Settings to examine for each deployment:
 | `api.environment`          | Deployment name. |
 | `api.cors`                 | Web app origins. |
 | `api.trust_proxy`          | `true` behind a proxy that sets `X-Forwarded-For`. |
-| `centrifugo.api_url`       | Centrifugo HTTP API, for the worker. |
+| `centrifugo.api_url`       | Centrifugo HTTP API, for the worker and the messaging bridge. |
+| `messaging.enabled`        | `true` once clc-core publishes the `MESSAGING` stream. |
 | `centrifugo.websocket_url` | Public browser endpoint. |
 | `push.subscriber`          | Contact URL for push services. |
 | `postgres.max_conns`       | Minimum `cyclone.tx_slots` plus 6. |
@@ -186,13 +193,35 @@ Centrifugo and Web Push messages use this body:
     "walletAddressTarget": String,
     "revision": Number,
     "voucherId": String,
+    "conversationId": String,
     "registrationId": String,
     "deliveryExpiresAt": String,
 }
 ```
 
-`kind` is `voucher.received`. Only Web Push sets `registrationId` and
+`kind` is one of these. Only Web Push sets `registrationId` and
 `deliveryExpiresAt`.
+
+| Kind               | Title              | Body                                      | `targetUrl`         |
+| ------------------ | ------------------ | ----------------------------------------- | ------------------- |
+| `voucher.received` | `Transfer received` | `You received 5 KES.`                    | `/vouchers/<address>` |
+| `message.received` | `New message`      | `<sender> sent you a message.`            | `/messages/<id>`    |
+| `message.request`  | `Message request`  | `<sender> wants to message you.`          | `/messages/<id>`    |
+| `message.accepted` | `Request accepted` | `<sender> accepted your message request.` | `/messages/<id>`    |
+| `helpdesk.reply`   | `Support replied`  | `Support sent you a message.`             | `/messages/<id>`    |
+
+`<sender>` is the actor's `username` in clc-core, or `Someone`. The messaging
+kinds set `conversationId`, a decimal string.
+
+Centrifugo also carries a sync publication that is not a notification:
+
+```js
+{ "type": "messaging", "conversationId": Number }
+```
+
+It goes to every member of a messaging event who gets no notification, such as
+the sender's own devices. `conversationId` is `0` when the change has no
+conversation.
 
 ### Monitoring with NATS CLI
 
@@ -205,9 +234,45 @@ nats consumer info TRACKER clc-notifications
 
 Compare the pending count with the `TRACKER` retention.
 
+```bash
+nats consumer info MESSAGING clc-notifications-messaging
+```
+
 - JetStream terminates a malformed event. No dead-letter queue keeps it.
 - A temporary lookup or database error causes a retry.
 - The bridge ignores an event that has no approved recipient.
+
+## Messaging
+
+The bridge consumes `MESSAGING.>` with its own durable consumer,
+`messaging.consumer`. If the stream does not exist yet, it retries every 10
+seconds and the `TRACKER` consumer keeps running.
+
+Each clc-core event lists an `audience`, and each member has `push`.
+
+- A member with `push: true` gets a notification: an inbox entry, a realtime
+  publication, and Web Push when no app is open. The kinds are
+  `message.received` and `message.request` for direct conversations,
+  `message.accepted` for the requester, and `helpdesk.reply` for a support
+  reply. Nobody is notified about their own action, and admins get no push.
+- Every other member gets a sync publication. It stores nothing and makes no
+  Cyclone run. A lost one only delays the app, which also polls.
+- The event is acked after the notifications and their fanout runs commit, and
+  after the sync publications are attempted.
+- The notification is stored once for each event and member, keyed by
+  `eventId`. A replay after JetStream's duplicate window makes nothing new.
+- An event older than `messaging.stale_after` (10 minutes) is stored without a
+  realtime publication or Web Push, so a backlog after an outage does not
+  alert.
+
+Rollout:
+
+1. Ship the app build that declares `kinds`.
+2. Deploy this service with `messaging.enabled = false`. The kind gate runs on
+   its own.
+3. clc-core creates the `MESSAGING` stream. Events wait in it.
+4. Set `NOTIFICATIONS_MESSAGING__ENABLED=true` on the bridge, with the
+   Centrifugo API settings.
 
 ## Development
 
