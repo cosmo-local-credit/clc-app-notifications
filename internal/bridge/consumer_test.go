@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -43,13 +42,6 @@ const (
 	addrFee   = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	addrToken = "0x1111111111111111111111111111111111111111"
 )
-
-func TestFetchReachesSubscriptionValidation(t *testing.T) {
-	_, err := fetch(t.Context(), new(nats.Subscription))
-	if !errors.Is(err, nats.ErrTypeSubscription) {
-		t.Fatalf("fetch options rejected before subscription validation: %v", err)
-	}
-}
 
 func TestPoolPayoutSuppression(t *testing.T) {
 	fx := openBridge(t)

@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/authn"
 	"github.com/cosmo-local-credit/clc-notifications/internal/core"
+	"github.com/cosmo-local-credit/clc-notifications/internal/jetstream"
 	"github.com/cosmo-local-credit/clc-notifications/internal/policy"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
 	"github.com/cosmo-local-credit/clc-notifications/internal/wire"
@@ -69,67 +69,11 @@ func New(lo *slog.Logger, pool *pgxpool.Pool, pg *store.Store, directory core.Di
 
 // Run consumes until ctx is cancelled and waits for handlers already in flight.
 func (b *Bridge) Run(ctx context.Context) error {
-	nc, err := nats.Connect(b.cfg.URL, nats.Name("clc-notifications"))
-	if err != nil {
-		return fmt.Errorf("nats connect: %w", err)
-	}
-	defer nc.Close()
-	js, err := nc.JetStream()
-	if err != nil {
-		return err
-	}
-	_, err = js.UpdateConsumer(b.cfg.Stream, &nats.ConsumerConfig{
-		Durable: b.cfg.Consumer, AckPolicy: nats.AckExplicitPolicy, AckWait: b.cfg.AckWait,
-		FilterSubjects: []string{subjectTransfer, subjectSwap}, MaxAckPending: b.cfg.MaxInFlight,
-	}, nats.Context(ctx))
-	if err != nil {
-		return fmt.Errorf("configure nats consumer: %w", err)
-	}
-	// Bind explicitly so unsubscribe never deletes the shared durable consumer.
-	sub, err := js.PullSubscribe("", b.cfg.Consumer, nats.Bind(b.cfg.Stream, b.cfg.Consumer))
-	if err != nil {
-		return fmt.Errorf("nats consumer: %w", err)
-	}
-	defer func() { _ = sub.Unsubscribe() }()
-	slots := make(chan struct{}, b.cfg.MaxInFlight)
-	var wg sync.WaitGroup
-intake:
-	for ctx.Err() == nil {
-		batch, err := fetch(ctx, sub)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, nats.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
-				continue
-			}
-			b.lo.Warn("nats fetch failed", "error", err)
-			continue
-		}
-		for _, msg := range batch {
-			if ctx.Err() != nil {
-				break
-			}
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				break intake
-			}
-			wg.Add(1)
-			go func(msg *nats.Msg) {
-				defer wg.Done()
-				defer func() { <-slots }()
-				hctx, cancel := context.WithTimeout(context.Background(), b.cfg.HandlerTimeout)
-				defer cancel()
-				b.Handle(hctx, msg)
-			}(msg)
-		}
-	}
-	wg.Wait()
-	return nil
-}
-
-func fetch(ctx context.Context, sub *nats.Subscription) ([]*nats.Msg, error) {
-	fetchCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	return sub.Fetch(1, nats.Context(fetchCtx))
+	return jetstream.Consume(ctx, b.lo, jetstream.Consumer{
+		URL: b.cfg.URL, Stream: b.cfg.Stream, Durable: b.cfg.Consumer,
+		Subjects: []string{subjectTransfer, subjectSwap}, MaxInFlight: b.cfg.MaxInFlight,
+		AckWait: b.cfg.AckWait, HandlerTimeout: b.cfg.HandlerTimeout,
+	}, b.Handle)
 }
 
 // Handle routes one delivery. Malformed events are terminated. Lookup failures are delayed.
