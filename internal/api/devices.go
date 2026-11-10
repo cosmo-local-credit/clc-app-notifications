@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/authn"
+	"github.com/cosmo-local-credit/clc-notifications/internal/policy"
 	"github.com/cosmo-local-credit/clc-notifications/internal/push"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
 	"github.com/cosmo-local-credit/clc-notifications/pkg/api"
@@ -27,6 +28,7 @@ type (
 		CurrentWallet    string            `json:"currentWalletAddress"`
 		PushSubscription *subscriptionBody `json:"pushSubscription"`
 		VAPIDKeyVersion  string            `json:"vapidKeyVersion"`
+		Kinds            []string          `json:"kinds"`
 	}
 
 	linkBody struct {
@@ -45,6 +47,7 @@ type (
 		RegistrationID   string           `json:"registrationId"`
 		PushSubscription subscriptionBody `json:"pushSubscription"`
 		VAPIDKeyVersion  string           `json:"vapidKeyVersion"`
+		Kinds            []string         `json:"kinds"`
 	}
 
 	registerResponse struct {
@@ -90,6 +93,10 @@ func (a *API) register(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	kinds, err := declaredKinds(body.Kinds)
+	if err != nil {
+		return err
+	}
 	var reg store.Registration
 	err = a.withTx(c.Request().Context(), func(tx pgx.Tx) error {
 		var err error
@@ -103,6 +110,10 @@ func (a *API) register(c *echo.Context) error {
 			AllowCreate:   true,
 			ClearDisabled: true,
 		})
+		if err != nil {
+			return mapErr(err)
+		}
+		_, err = a.pg.DeclareKinds(c.Request().Context(), tx, body.DeviceID, kinds)
 		return mapErr(err)
 	})
 	if err != nil {
@@ -226,10 +237,18 @@ func (a *API) refresh(c *echo.Context) error {
 	if sub == nil {
 		return fail(http.StatusBadRequest, api.ErrCodeValidationFailed, "push subscription is required")
 	}
+	kinds, err := declaredKinds(body.Kinds)
+	if err != nil {
+		return err
+	}
 	var status string
 	err = a.withTx(c.Request().Context(), func(tx pgx.Tx) error {
 		var err error
 		status, err = a.pg.RefreshSubscription(c.Request().Context(), tx, body.DeviceID, body.RegistrationID, hash, *sub)
+		if err != nil {
+			return mapErr(err)
+		}
+		_, err = a.pg.DeclareKinds(c.Request().Context(), tx, body.DeviceID, kinds)
 		return mapErr(err)
 	})
 	if err != nil {
@@ -283,4 +302,13 @@ func (a *API) subscription(body *subscriptionBody, version string) (*store.Subsc
 	return &store.SubscriptionInput{
 		Endpoint: body.Endpoint, P256dh: body.Keys.P256dh, Auth: body.Keys.Auth, VAPIDVersion: version,
 	}, nil
+}
+
+// declaredKinds normalizes a request's kinds. Absent is the v1 set.
+func declaredKinds(raw []string) ([]string, error) {
+	kinds, err := policy.DeclaredKinds(raw)
+	if err != nil {
+		return nil, fail(http.StatusBadRequest, api.ErrCodeValidationFailed, "kinds are invalid")
+	}
+	return kinds, nil
 }

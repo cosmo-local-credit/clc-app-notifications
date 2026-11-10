@@ -16,9 +16,10 @@ import (
 
 type (
 	syncBody struct {
-		DeviceID       string `json:"deviceId"`
-		RegistrationID string `json:"registrationId"`
-		LastSyncCursor string `json:"lastSyncCursor"`
+		DeviceID       string   `json:"deviceId"`
+		RegistrationID string   `json:"registrationId"`
+		LastSyncCursor string   `json:"lastSyncCursor"`
+		Kinds          []string `json:"kinds"`
 	}
 
 	syncResponse struct {
@@ -47,6 +48,10 @@ func (a *API) sync(c *echo.Context) error {
 	if !validDeviceID(body.DeviceID) || uuid.Validate(body.RegistrationID) != nil {
 		return fail(http.StatusBadRequest, api.ErrCodeValidationFailed, "device id and registration id are required")
 	}
+	declared, err := declaredKinds(body.Kinds)
+	if err != nil {
+		return err
+	}
 	var page store.InboxPage
 	var next string
 	reset := false
@@ -54,6 +59,10 @@ func (a *API) sync(c *echo.Context) error {
 		link, err := a.ownedLink(c, tx, session, body.DeviceID, body.RegistrationID, hash)
 		if err != nil {
 			return err
+		}
+		kinds, err := a.pg.DeclareKinds(c.Request().Context(), tx, body.DeviceID, declared)
+		if err != nil {
+			return mapErr(err)
 		}
 		cursor, expired, err := a.openSyncCursor(body.LastSyncCursor, session.UserID)
 		if err != nil {
@@ -63,7 +72,9 @@ func (a *API) sync(c *echo.Context) error {
 		if err != nil {
 			return err
 		}
-		after, watermark, resetPage := snapshot(cursor, head, expired || body.LastSyncCursor == "")
+		// A grown kind set refills the inbox with the kinds that were filtered out before.
+		grown := body.LastSyncCursor != "" && cursor.KindsEpoch < kinds.Epoch
+		after, watermark, resetPage := snapshot(cursor, head, expired || grown || body.LastSyncCursor == "")
 		if body.LastSyncCursor == "" {
 			resetPage = false
 		}
@@ -75,6 +86,7 @@ func (a *API) sync(c *echo.Context) error {
 			After:     after,
 			Watermark: watermark,
 			Limit:     a.cfg.Inbox.PageSize,
+			Kinds:     kinds.Kinds,
 		})
 		if err != nil {
 			return err
@@ -89,6 +101,7 @@ func (a *API) sync(c *echo.Context) error {
 			FeedVersion: a.cfg.Inbox.FeedVersion,
 			Watermark:   watermark,
 			Revision:    nextRev,
+			KindsEpoch:  kinds.Epoch,
 			ExpiresAt:   time.Now().Add(a.cfg.Inbox.CursorTTL),
 		})
 		return err

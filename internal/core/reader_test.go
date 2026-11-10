@@ -92,3 +92,43 @@ func TestPoolLookupReturnsOwnerAndCachesIt(t *testing.T) {
 		t.Fatalf("refreshed pool = %+v, %v", fresh, err)
 	}
 }
+
+func TestUsernameReadsCoreUsers(t *testing.T) {
+	dsn := os.Getenv("NOTIFICATIONS_TEST_DSN")
+	if dsn == "" {
+		t.Skip("NOTIFICATIONS_TEST_DSN is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS users (
+			id integer PRIMARY KEY,
+			blockchain_address text NOT NULL,
+			status text NOT NULL,
+			username text
+		)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, blockchain_address, status, username) VALUES
+			(1, '0x1111111111111111111111111111111111111111', 'APPROVED', 'amina'),
+			(2, '0x2222222222222222222222222222222222222222', 'APPROVED', NULL)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewReader(pool, 100, time.Minute)
+	for id, want := range map[string]string{"1": "amina", "2": "", "3": ""} {
+		got, err := reader.Username(ctx, id)
+		if err != nil || got != want {
+			t.Fatalf("Username(%s) = %q, %v", id, got, err)
+		}
+	}
+}

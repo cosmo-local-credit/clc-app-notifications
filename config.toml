@@ -25,6 +25,16 @@ url = ""
 stream = "TRACKER"
 consumer = "clc-notifications"
 
+[messaging]
+# Reads clc-core's MESSAGING stream on the same NATS server, in the bridge role.
+# Turn it on after clc-core creates the stream. The bridge then needs the
+# Centrifugo API settings too.
+enabled = false
+stream = "MESSAGING"
+consumer = "clc-notifications-messaging"
+# Go duration. An older event stores its notification and sends no alert.
+stale_after = "10m"
+
 [api]
 address = ":5005"
 prod = false
@@ -64,6 +74,11 @@ clock_skew = "2m"
 
 [policy.voucher_received]
 display_wait = "15s"
+alert_lifetime = "1h"
+
+# message.received, message.request, message.accepted, and helpdesk.reply.
+[policy.messaging]
+display_wait = "10s"
 alert_lifetime = "1h"
 
 [bridge]

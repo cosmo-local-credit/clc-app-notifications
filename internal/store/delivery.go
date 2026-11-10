@@ -47,6 +47,7 @@ type (
 		Keys              json.RawMessage
 		VAPIDVersion      string
 		SubDisabledAt     *time.Time
+		KindDeclared      bool
 	}
 )
 
@@ -69,9 +70,9 @@ func (s *Store) SetDeliveryRun(ctx context.Context, db DB, id, runID string) err
 	return err
 }
 
-// EligibleSubscriptions lists push targets for one approved user.
-func (s *Store) EligibleSubscriptions(ctx context.Context, db DB, userID string) ([]PushTarget, error) {
-	rows, err := db.Query(ctx, s.q.EligibleSubscriptions, userID)
+// EligibleSubscriptions lists push targets for one approved user on installations that declared kind.
+func (s *Store) EligibleSubscriptions(ctx context.Context, db DB, userID, kind string) ([]PushTarget, error) {
+	rows, err := db.Query(ctx, s.q.EligibleSubscriptions, userID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +100,7 @@ func (s *Store) LoadPushSend(ctx context.Context, db DB, id string) (PushSend, e
 		&d.UserID, &d.Kind, &d.Title, &d.Body, &d.Data, &d.CreatedAt, &d.DisplayedAt, &d.DeliveryExpiresAt,
 		&deviceID, &pushEnabled, &d.DeviceDisabledAt,
 		&linkUser, &wallet, &generation, &d.LinkRevokedAt,
-		&subID, &endpoint, &keys, &version, &d.SubDisabledAt,
+		&subID, &endpoint, &keys, &version, &d.SubDisabledAt, &d.KindDeclared,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PushSend{}, ErrNotFound
@@ -192,7 +193,7 @@ func (d PushSend) StopStatus(now time.Time) (string, bool) {
 	if d.DisplayedAt != nil || d.DeviceID == "" || d.SubscriptionID == "" || d.LinkUserID == "" {
 		return "suppressed", true
 	}
-	if d.DeviceDisabledAt != nil || !d.PushEnabled || d.LinkRevokedAt != nil || d.LinkUserID != d.UserID || d.SubDisabledAt != nil {
+	if d.DeviceDisabledAt != nil || !d.PushEnabled || d.LinkRevokedAt != nil || d.LinkUserID != d.UserID || d.SubDisabledAt != nil || !d.KindDeclared {
 		return "suppressed", true
 	}
 	return "", false

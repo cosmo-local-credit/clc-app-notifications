@@ -102,3 +102,18 @@ WHERE endpoint = $1 AND disabled_at IS NULL;
 SELECT id::text, endpoint, keys, vapid_version
 FROM notification_push_subscriptions
 WHERE device_id = $1 AND disabled_at IS NULL;
+
+-- name: select-device-kinds
+-- $1 device_id
+SELECT kinds, kinds_epoch
+FROM notification_devices
+WHERE device_id = $1
+FOR UPDATE;
+
+-- name: update-device-kinds
+-- $1 device_id
+-- $2 kinds
+-- $3 kinds_epoch
+UPDATE notification_devices
+SET kinds = $2::text[], kinds_epoch = $3
+WHERE device_id = $1;

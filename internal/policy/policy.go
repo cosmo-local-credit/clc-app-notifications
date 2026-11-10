@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/util"
+	"github.com/cosmo-local-credit/clc-notifications/pkg/api"
 	"github.com/shopspring/decimal"
 )
 
@@ -15,7 +16,7 @@ type (
 	// Severity is the backend display-wait class. The frontend owns priority.
 	Severity string
 
-	// Policy is the configured timing for voucher.received.
+	// Policy is the configured timing for each kind.
 	Policy struct {
 		ClockSkew time.Duration
 		Kinds     map[string]Kind
@@ -35,7 +36,15 @@ const (
 	SeverityMedium Severity = "medium"
 
 	// KindVoucherReceived is an incoming token transfer.
-	KindVoucherReceived = "voucher.received"
+	KindVoucherReceived = api.KindVoucherReceived
+	// KindMessageReceived is a new direct message.
+	KindMessageReceived = api.KindMessageReceived
+	// KindMessageRequest is a request to start a direct conversation.
+	KindMessageRequest = api.KindMessageRequest
+	// KindMessageAccepted is an accepted conversation request.
+	KindMessageAccepted = api.KindMessageAccepted
+	// KindHelpdeskReply is a support reply in a helpdesk conversation.
+	KindHelpdeskReply = api.KindHelpdeskReply
 
 	// TitleLimit is the maximum title length in characters.
 	TitleLimit = 120
@@ -43,9 +52,9 @@ const (
 	BodyLimit = 240
 )
 
-// New builds the v1 policy from configuration.
+// New builds the policy from configuration.
 func New(cfg util.PolicyConfig) Policy {
-	return Policy{
+	p := Policy{
 		ClockSkew: cfg.ClockSkew,
 		Kinds: map[string]Kind{
 			KindVoucherReceived: {
@@ -56,6 +65,15 @@ func New(cfg util.PolicyConfig) Policy {
 			},
 		},
 	}
+	for _, name := range []string{KindMessageReceived, KindMessageRequest, KindMessageAccepted, KindHelpdeskReply} {
+		p.Kinds[name] = Kind{
+			Name:          name,
+			Severity:      SeverityMedium,
+			DisplayWait:   cfg.Messaging.DisplayWait,
+			AlertLifetime: cfg.Messaging.AlertLifetime,
+		}
+	}
+	return p
 }
 
 // KindOf returns the configured kind.

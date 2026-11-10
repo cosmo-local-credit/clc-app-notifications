@@ -100,7 +100,7 @@ func TestDeliverySubmissionRollsBackWithCompletion(t *testing.T) {
 	f := deliveryEnvironment(t, &countPush{})
 	f.register(t, "phone", "auth")
 	note, _ := f.submit(t, time.Now().Add(time.Hour))
-	subs, err := f.pg.EligibleSubscriptions(t.Context(), f.env.Pool(), "42")
+	subs, err := f.pg.EligibleSubscriptions(t.Context(), f.env.Pool(), "42", "voucher.received")
 	if err != nil || len(subs) != 1 {
 		t.Fatalf("subscriptions = %v, %v", subs, err)
 	}

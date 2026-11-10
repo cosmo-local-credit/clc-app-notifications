@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 type (
 	// InboxQuery selects one sync page inside a snapshot watermark.
+	// Kinds is the installation's declared set. Nil returns every kind.
 	InboxQuery struct {
 		UserID    string
 		DeviceID  string
@@ -20,6 +22,7 @@ type (
 		After     int64
 		Watermark int64
 		Limit     int
+		Kinds     []string
 	}
 
 	// InboxPage is one coalesced sync page. LastRevision is the last raw row included.
@@ -119,6 +122,10 @@ func (s *Store) InboxPage(ctx context.Context, db DB, q InboxQuery) (InboxPage, 
 	}
 	for _, row := range coalesced {
 		note, ok := notes[row.NotificationID]
+		if ok && !row.Deleted && q.Kinds != nil && !slices.Contains(q.Kinds, note.Kind) {
+			// The installation cannot parse this kind. A later growth resets its feed.
+			continue
+		}
 		if row.Deleted || !ok {
 			page.Deletions = append(page.Deletions, wire.Deletion{NotificationID: row.NotificationID, Revision: row.Revision})
 			page.DeletedIDs = append(page.DeletedIDs, row.NotificationID)

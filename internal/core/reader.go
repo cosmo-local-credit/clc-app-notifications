@@ -136,6 +136,24 @@ func (r *Reader) ApprovedByID(ctx context.Context, userID string) (User, error) 
 	return user, err
 }
 
+// Username returns a user's display name for notification copy. A missing user
+// or a user with no username is "" and a nil error.
+func (r *Reader) Username(ctx context.Context, userID string) (string, error) {
+	var name string
+	err := r.pool.QueryRow(ctx, `
+		SELECT COALESCE(username, '')
+		FROM users
+		WHERE id::text = $1
+	`, userID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return name, nil
+}
+
 // Pool returns the pool at address on chainID. A missing pool has Known false.
 func (r *Reader) Pool(ctx context.Context, chainID int, address string) (Pool, error) {
 	if chainID == 0 {
