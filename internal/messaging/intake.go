@@ -204,20 +204,35 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 			continue
 		}
 		if sender == "" && delivery.Kind != policy.KindHelpdeskReply {
-			name, err := i.directory.Username(ctx, plan.ActorID)
-			if err != nil {
-				return nil, nil, fmt.Errorf("%w: sender: %w", errUnavailable, err)
+			if delivery.Kind == policy.KindPoolVoucherAdmitted {
+				sender = "resource"
+			} else {
+				name, err := i.directory.Username(ctx, plan.ActorID)
+				if err != nil {
+					return nil, nil, fmt.Errorf("%w: sender: %w", errUnavailable, err)
+				}
+				sender = policy.SenderName(name)
 			}
-			sender = policy.SenderName(name)
 		}
-		title, body, ok := policy.MessagingCopy(delivery.Kind, sender)
+		var title, body string
+		if delivery.Kind == policy.KindPoolVoucherAdmitted && plan.Resource != nil {
+			title, body, ok = "Voucher added to Pool", plan.Resource.VoucherName+" was approved in "+plan.Resource.Name+".", true
+		} else {
+			title, body, ok = policy.MessagingCopy(delivery.Kind, sender)
+		}
 		if !ok {
 			return nil, nil, fmt.Errorf("kind %s has no copy", delivery.Kind)
 		}
+		targetURL := policy.MessageTarget(plan.ConversationID)
+		conversationID := strconv.FormatInt(plan.ConversationID, 10)
+		if delivery.Kind == policy.KindPoolVoucherAdmitted && plan.Resource != nil {
+			targetURL = "/pools/" + plan.Resource.Address
+			conversationID = ""
+		}
 		raw, err := json.Marshal(wire.EventData{
-			TargetURL:           policy.MessageTarget(plan.ConversationID),
+			TargetURL:           targetURL,
 			WalletAddressTarget: wallet,
-			ConversationID:      strconv.FormatInt(plan.ConversationID, 10),
+			ConversationID:      conversationID,
 		})
 		if err != nil {
 			return nil, nil, err
