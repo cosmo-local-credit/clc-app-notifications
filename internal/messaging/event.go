@@ -18,14 +18,15 @@ import (
 type (
 	// Event is one clc-core messaging event. Ids are JSON numbers.
 	Event struct {
-		EventID          string   `json:"eventId"`
-		Kind             string   `json:"kind"`
-		OccurredAt       string   `json:"occurredAt"`
-		ConversationID   *int64   `json:"conversationId"`
-		ConversationKind string   `json:"conversationKind"`
-		MessageID        *int64   `json:"messageId"`
-		Actor            *Party   `json:"actor"`
-		Audience         []Member `json:"audience"`
+		EventID          string    `json:"eventId"`
+		Kind             string    `json:"kind"`
+		OccurredAt       string    `json:"occurredAt"`
+		ConversationID   *int64    `json:"conversationId"`
+		ConversationKind string    `json:"conversationKind"`
+		MessageID        *int64    `json:"messageId"`
+		Actor            *Party    `json:"actor"`
+		Audience         []Member  `json:"audience"`
+		Resource         *Resource `json:"resource"`
 	}
 
 	// Party is the user who caused the event. An admin can be the actor.
@@ -48,6 +49,7 @@ type (
 		ConversationID int64
 		OccurredAt     time.Time
 		ActorID        string
+		Resource       *Resource
 		Notify         []Delivery
 		Sync           []string
 	}
@@ -56,6 +58,14 @@ type (
 	Delivery struct {
 		UserID string
 		Kind   string
+	}
+
+	Resource struct {
+		Kind           string `json:"kind"`
+		Address        string `json:"address"`
+		Name           string `json:"name"`
+		VoucherAddress string `json:"voucherAddress"`
+		VoucherName    string `json:"voucherName"`
 	}
 )
 
@@ -71,6 +81,7 @@ const (
 	eventHelpdeskStatusChanged       = "helpdesk.status_changed"
 	eventConversationRead            = "conversation.read"
 	eventBlockChanged                = "block.changed"
+	eventPoolVoucherAdmitted         = "pool.voucher_admitted"
 	conversationDirect               = "direct"
 	conversationHelpdesk             = "helpdesk"
 	maxAudience                      = 16
@@ -118,7 +129,13 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 	if ev.Kind == eventMessageCreated && (ev.MessageID == nil || *ev.MessageID <= 0) {
 		return Plan{}, fmt.Errorf("messageId")
 	}
-	if ev.Actor == nil || ev.Actor.UserID <= 0 || !validAddress(ev.Actor.Address) {
+	if ev.Kind == eventPoolVoucherAdmitted {
+		if ev.Resource == nil || ev.Resource.Kind != "pool" || !validAddress(ev.Resource.Address) ||
+			!validAddress(ev.Resource.VoucherAddress) || strings.TrimSpace(ev.Resource.Name) == "" ||
+			strings.TrimSpace(ev.Resource.VoucherName) == "" {
+			return Plan{}, fmt.Errorf("resource")
+		}
+	} else if ev.Actor == nil || ev.Actor.UserID <= 0 || !validAddress(ev.Actor.Address) {
 		return Plan{}, fmt.Errorf("actor")
 	}
 	members, err := audience(ev.Audience)
@@ -130,7 +147,10 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 		Kind:           ev.Kind,
 		ConversationID: *ev.ConversationID,
 		OccurredAt:     occurred.UTC(),
-		ActorID:        strconv.FormatInt(ev.Actor.UserID, 10),
+		Resource:       ev.Resource,
+	}
+	if ev.Actor != nil {
+		plan.ActorID = strconv.FormatInt(ev.Actor.UserID, 10)
 	}
 	for _, member := range members {
 		userID := strconv.FormatInt(member.UserID, 10)
@@ -208,7 +228,13 @@ func audience(raw []Member) ([]Member, error) {
 // notificationKind is the alert for one member, or "" for a sync publication.
 // Nobody is alerted about their own action, and helpdesk alerts only a reply to the user.
 func notificationKind(ev Event, member Member) string {
-	if !*member.Push || member.UserID == ev.Actor.UserID || *ev.ConversationID == noConversation {
+	if !*member.Push {
+		return ""
+	}
+	if ev.Kind == eventPoolVoucherAdmitted {
+		return policy.KindPoolVoucherAdmitted
+	}
+	if ev.Actor == nil || member.UserID == ev.Actor.UserID || *ev.ConversationID == noConversation {
 		return ""
 	}
 	switch {

@@ -13,6 +13,8 @@ A pool transfer with no matching swap notifies after a short wait.
 
 A new message, a message request, an accepted request, and a support reply
 notify the recipient. The text names the sender, never the message.
+When a Pool first admits a Voucher, the current Pool and Voucher owners (or
+their Safe signers) receive one resource notification.
 
 A replayed event does not make a second notification. You can run more than
 one replica.
@@ -209,6 +211,7 @@ Centrifugo and Web Push messages use this body:
 | `message.request`  | `Message request`  | `<sender> wants to message you.`          | `/messages/<id>`    |
 | `message.accepted` | `Request accepted` | `<sender> accepted your message request.` | `/messages/<id>`    |
 | `helpdesk.reply`   | `Support replied`  | `Support sent you a message.`             | `/messages/<id>`    |
+| `pool.voucher_admitted` | `Voucher added to Pool` | `<voucher> was approved in <pool>.` | `/pools/<address>` |
 
 `<sender>` is the actor's `username` in clc-core, or `Someone`. The messaging
 kinds set `conversationId`, a decimal string.
@@ -254,7 +257,9 @@ Each clc-core event lists an `audience`, and each member has `push`.
   publication, and Web Push when no app is open. The kinds are
   `message.received` and `message.request` for direct conversations,
   `message.accepted` for the requester, and `helpdesk.reply` for a support
-  reply. Nobody is notified about their own action, and admins get no push.
+  reply. A `pool.voucher_admitted` resource event notifies the current Pool and
+  Voucher owner targets. Nobody is notified about their own action, and admins
+  get no push merely because of their role.
 - Every other member gets a sync publication. It stores nothing and makes no
   Cyclone run. A lost one only delays the app, which also polls.
 - The event is acked after the notifications and their fanout runs commit, and

@@ -121,6 +121,33 @@ func TestRouteCanonicalizesEventID(t *testing.T) {
 	}
 }
 
+func TestRoutePoolVoucherAdmission(t *testing.T) {
+	conversationID := int64(0)
+	push := true
+	ev := Event{
+		EventID: testEventID, Kind: eventPoolVoucherAdmitted,
+		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
+		Audience: []Member{{UserID: 2, Address: addrBob, Push: &push}},
+		Resource: &Resource{
+			Kind: "pool", Address: addrAlice, Name: "Community Pool",
+			VoucherAddress: addrAdmin, VoucherName: "Local Voucher",
+		},
+	}
+	plan, err := Route(SubjectPrefix+eventPoolVoucherAdmitted, ev, testNow, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Delivery{{UserID: "2", Kind: "pool.voucher_admitted"}}
+	if !slices.Equal(plan.Notify, want) || len(plan.Sync) != 0 || plan.Resource != ev.Resource {
+		t.Fatalf("plan = %+v", plan)
+	}
+
+	ev.Resource.VoucherAddress = "not-an-address"
+	if _, err := Route(SubjectPrefix+eventPoolVoucherAdmitted, ev, testNow, time.Minute); err == nil {
+		t.Fatal("accepted invalid resource")
+	}
+}
+
 func TestRouteRejectsMalformedEvents(t *testing.T) {
 	valid := body("message.created", "direct", 5, 1, member(2, addrBob, true), testNow)
 	tests := map[string]struct {

@@ -115,6 +115,37 @@ func TestIntakeStoresAlertsAndSyncsOthers(t *testing.T) {
 	}
 }
 
+func TestIntakeStoresPoolVoucherAdmission(t *testing.T) {
+	fx := openIntake(t)
+	conversationID := int64(0)
+	push := true
+	raw, err := json.Marshal(Event{
+		EventID: testEventID, Kind: eventPoolVoucherAdmitted,
+		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
+		Audience: []Member{{UserID: 2, Address: addrBob, Push: &push}},
+		Resource: &Resource{
+			Kind: "pool", Address: addrAlice, Name: "Community Pool",
+			VoucherAddress: addrAdmin, VoucherName: "Local Voucher",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := fx.intake.process(t.Context(), SubjectPrefix+eventPoolVoucherAdmitted, raw); out.settle != settleAck {
+		t.Fatalf("outcome = %+v", out)
+	}
+	notes := fx.notes(t)
+	if len(notes) != 1 {
+		t.Fatalf("notes = %+v", notes)
+	}
+	note := notes[0]
+	if note.Kind != "pool.voucher_admitted" || note.Title != "Voucher added to Pool" ||
+		note.Body != "Local Voucher was approved in Community Pool." ||
+		note.Data.TargetURL != "/pools/"+addrAlice || note.Data.ConversationID != "" {
+		t.Fatalf("note = %+v", note)
+	}
+}
+
 func TestIntakeCopyNamesSenderOrSupport(t *testing.T) {
 	fx := openIntake(t)
 	cases := []struct {

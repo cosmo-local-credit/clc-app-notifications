@@ -13,6 +13,8 @@ const (
 	KindMessageAccepted = "message.accepted"
 	// KindHelpdeskReply is a support reply in the caller's helpdesk conversation.
 	KindHelpdeskReply = "helpdesk.reply"
+	// KindPoolVoucherAdmitted is emitted when a Pool registry admits a Voucher.
+	KindPoolVoucherAdmitted = "pool.voucher_admitted"
 
 	// MaxDeclaredKinds bounds the kinds one device may declare.
 	MaxDeclaredKinds = 64
