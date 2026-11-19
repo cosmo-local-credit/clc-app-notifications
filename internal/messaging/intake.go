@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/authn"
@@ -206,17 +207,22 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 		if sender == "" && delivery.Kind != policy.KindHelpdeskReply {
 			if delivery.Kind == policy.KindPoolVoucherAdmitted {
 				sender = "resource"
-			} else {
+			} else if plan.ActorID != "0" && plan.ActorID != "" {
 				name, err := i.directory.Username(ctx, plan.ActorID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("%w: sender: %w", errUnavailable, err)
 				}
 				sender = policy.SenderName(name)
+			} else {
+				sender = shortenedAddress(plan.ActorAddress)
 			}
 		}
 		var title, body string
 		if delivery.Kind == policy.KindPoolVoucherAdmitted && plan.Resource != nil {
 			title, body, ok = "Voucher added to Pool", plan.Resource.VoucherName+" was approved in "+plan.Resource.Name+".", true
+		} else if isSafeApprovalKind(delivery.Kind) && plan.SafeApproval != nil {
+			title, body = safeApprovalCopy(delivery.Kind, sender, plan.Resources)
+			ok = true
 		} else {
 			title, body, ok = policy.MessagingCopy(delivery.Kind, sender)
 		}
@@ -229,11 +235,21 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 			targetURL = "/pools/" + plan.Resource.Address
 			conversationID = ""
 		}
-		raw, err := json.Marshal(wire.EventData{
-			TargetURL:           targetURL,
-			WalletAddressTarget: wallet,
-			ConversationID:      conversationID,
-		})
+		data := wire.EventData{
+			TargetURL: targetURL, WalletAddressTarget: wallet, ConversationID: conversationID,
+		}
+		if isSafeApprovalKind(delivery.Kind) && plan.SafeApproval != nil {
+			data.TargetURL = "/?tab=activity&section=notifications&safe=" + plan.SafeApproval.SafeAddress + "&safeTx=" + plan.SafeApproval.SafeTxHash
+			data.ConversationID = ""
+			data.ActorAddress = plan.ActorAddress
+			data.ActorUsername = sender
+			data.SafeAddress = plan.SafeApproval.SafeAddress
+			data.SafeTxHash = plan.SafeApproval.SafeTxHash
+			for _, resource := range plan.Resources {
+				data.Resources = append(data.Resources, wire.Resource{Kind: resource.Kind, Address: resource.Address, Name: resource.Name})
+			}
+		}
+		raw, err := json.Marshal(data)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -254,6 +270,33 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 		})
 	}
 	return notes, inputs, nil
+}
+
+func shortenedAddress(address string) string {
+	if len(address) < 12 {
+		return "A Safe signer"
+	}
+	return address[:6] + "…" + address[len(address)-4:]
+}
+
+func safeApprovalCopy(kind, actor string, resources []Resource) (string, string) {
+	title := "Safe action signed"
+	verb := "signed a Safe action for "
+	switch kind {
+	case policy.KindSafeProposed:
+		title, verb = "Safe action proposed", "proposed and signed a Safe action for "
+	case policy.KindSafeApproved:
+		title, verb = "Safe action approved", "signed a Safe action; its threshold was reached for "
+	}
+	names := make([]string, 0, min(3, len(resources)))
+	for _, resource := range resources[:min(3, len(resources))] {
+		names = append(names, resource.Name)
+	}
+	resourceNames := strings.Join(names, ", ")
+	if len(resources) > 3 {
+		resourceNames += fmt.Sprintf(" and %d more", len(resources)-3)
+	}
+	return title, actor + " " + verb + resourceNames + "."
 }
 
 // commit stores every notification and its fanout run in one transaction. A

@@ -4,6 +4,7 @@ package messaging
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -18,15 +19,17 @@ import (
 type (
 	// Event is one clc-core messaging event. Ids are JSON numbers.
 	Event struct {
-		EventID          string    `json:"eventId"`
-		Kind             string    `json:"kind"`
-		OccurredAt       string    `json:"occurredAt"`
-		ConversationID   *int64    `json:"conversationId"`
-		ConversationKind string    `json:"conversationKind"`
-		MessageID        *int64    `json:"messageId"`
-		Actor            *Party    `json:"actor"`
-		Audience         []Member  `json:"audience"`
-		Resource         *Resource `json:"resource"`
+		EventID          string        `json:"eventId"`
+		Kind             string        `json:"kind"`
+		OccurredAt       string        `json:"occurredAt"`
+		ConversationID   *int64        `json:"conversationId"`
+		ConversationKind string        `json:"conversationKind"`
+		MessageID        *int64        `json:"messageId"`
+		Actor            *Party        `json:"actor"`
+		Audience         []Member      `json:"audience"`
+		Resource         *Resource     `json:"resource"`
+		Resources        []Resource    `json:"resources"`
+		SafeApproval     *SafeApproval `json:"safeApproval"`
 	}
 
 	// Party is the user who caused the event. An admin can be the actor.
@@ -50,6 +53,9 @@ type (
 		OccurredAt     time.Time
 		ActorID        string
 		Resource       *Resource
+		Resources      []Resource
+		SafeApproval   *SafeApproval
+		ActorAddress   string
 		Notify         []Delivery
 		Sync           []string
 	}
@@ -67,6 +73,15 @@ type (
 		VoucherAddress string `json:"voucherAddress"`
 		VoucherName    string `json:"voucherName"`
 	}
+
+	SafeApproval struct {
+		SafeAddress       string `json:"safeAddress"`
+		SafeTxHash        string `json:"safeTxHash"`
+		Stage             string `json:"stage"`
+		Approvals         int    `json:"approvals"`
+		ApprovalsRequired int    `json:"approvalsRequired"`
+		Proposed          bool   `json:"proposed"`
+	}
 )
 
 const (
@@ -82,6 +97,9 @@ const (
 	eventConversationRead            = "conversation.read"
 	eventBlockChanged                = "block.changed"
 	eventPoolVoucherAdmitted         = "pool.voucher_admitted"
+	eventSafeProposed                = "safe.proposed"
+	eventSafeConfirmed               = "safe.confirmed"
+	eventSafeApproved                = "safe.approved"
 	conversationDirect               = "direct"
 	conversationHelpdesk             = "helpdesk"
 	maxAudience                      = 16
@@ -135,6 +153,10 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 			strings.TrimSpace(ev.Resource.VoucherName) == "" {
 			return Plan{}, fmt.Errorf("resource")
 		}
+	} else if isSafeApprovalKind(ev.Kind) {
+		if err := validateSafeApproval(ev); err != nil {
+			return Plan{}, err
+		}
 	} else if ev.Actor == nil || ev.Actor.UserID <= 0 || !validAddress(ev.Actor.Address) {
 		return Plan{}, fmt.Errorf("actor")
 	}
@@ -148,9 +170,12 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 		ConversationID: *ev.ConversationID,
 		OccurredAt:     occurred.UTC(),
 		Resource:       ev.Resource,
+		Resources:      ev.Resources,
+		SafeApproval:   ev.SafeApproval,
 	}
 	if ev.Actor != nil {
 		plan.ActorID = strconv.FormatInt(ev.Actor.UserID, 10)
+		plan.ActorAddress = ev.Actor.Address
 	}
 	for _, member := range members {
 		userID := strconv.FormatInt(member.UserID, 10)
@@ -161,6 +186,26 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 		plan.Sync = append(plan.Sync, userID)
 	}
 	return plan, nil
+}
+
+func isSafeApprovalKind(kind string) bool {
+	return kind == eventSafeProposed || kind == eventSafeConfirmed || kind == eventSafeApproved
+}
+
+func validateSafeApproval(ev Event) error {
+	if ev.Actor == nil || !validAddress(ev.Actor.Address) || ev.Actor.UserID < 0 || ev.SafeApproval == nil ||
+		!validAddress(ev.SafeApproval.SafeAddress) || !validTransactionHash(ev.SafeApproval.SafeTxHash) ||
+		ev.SafeApproval.Stage != ev.Kind || ev.SafeApproval.Approvals < 1 ||
+		ev.SafeApproval.ApprovalsRequired < 1 ||
+		len(ev.Resources) == 0 {
+		return fmt.Errorf("safe approval")
+	}
+	for _, resource := range ev.Resources {
+		if (resource.Kind != "pool" && resource.Kind != "voucher") || !validAddress(resource.Address) || strings.TrimSpace(resource.Name) == "" {
+			return fmt.Errorf("safe approval resource")
+		}
+	}
+	return nil
 }
 
 // NotificationEventID is the stored dedupe key. It is permanent per audience member.
@@ -234,6 +279,9 @@ func notificationKind(ev Event, member Member) string {
 	if ev.Kind == eventPoolVoucherAdmitted {
 		return policy.KindPoolVoucherAdmitted
 	}
+	if isSafeApprovalKind(ev.Kind) {
+		return ev.Kind
+	}
 	if ev.Actor == nil || member.UserID == ev.Actor.UserID || *ev.ConversationID == noConversation {
 		return ""
 	}
@@ -256,5 +304,13 @@ func validAddress(raw string) bool {
 		return false
 	}
 	_, err := authn.CanonicalAddress(raw)
+	return err == nil
+}
+
+func validTransactionHash(raw string) bool {
+	if len(raw) != 66 || !strings.HasPrefix(raw, "0x") {
+		return false
+	}
+	_, err := hex.DecodeString(raw[2:])
 	return err == nil
 }

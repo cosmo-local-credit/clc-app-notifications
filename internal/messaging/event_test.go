@@ -148,6 +148,44 @@ func TestRoutePoolVoucherAdmission(t *testing.T) {
 	}
 }
 
+func TestRouteSafeApprovalAlertsEverySignerIncludingActor(t *testing.T) {
+	conversationID := int64(0)
+	push := true
+	ev := Event{
+		EventID: testEventID, Kind: eventSafeApproved,
+		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
+		Actor: &Party{UserID: 1, Address: addrAlice},
+		Audience: []Member{
+			{UserID: 1, Address: addrAlice, Push: &push},
+			{UserID: 2, Address: addrBob, Push: &push},
+		},
+		Resources: []Resource{{Kind: "pool", Address: addrAdmin, Name: "Community Pool"}},
+		SafeApproval: &SafeApproval{
+			SafeAddress: addrAdmin, SafeTxHash: "0x" + strings.Repeat("a", 64),
+			Stage: eventSafeApproved, Approvals: 2, ApprovalsRequired: 2,
+		},
+	}
+	plan, err := Route(SubjectPrefix+eventSafeApproved, ev, testNow, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Delivery{{UserID: "1", Kind: eventSafeApproved}, {UserID: "2", Kind: eventSafeApproved}}
+	if !slices.Equal(plan.Notify, want) || plan.SafeApproval != ev.SafeApproval ||
+		!slices.Equal(plan.Resources, ev.Resources) || plan.ActorAddress != addrAlice {
+		t.Fatalf("plan = %+v", plan)
+	}
+
+	ev.SafeApproval.Stage = eventSafeConfirmed
+	if _, err := Route(SubjectPrefix+eventSafeApproved, ev, testNow, time.Minute); err == nil {
+		t.Fatal("accepted mismatched Safe approval stage")
+	}
+	ev.SafeApproval.Stage = eventSafeApproved
+	ev.SafeApproval.SafeTxHash = "0x" + strings.Repeat("z", 64)
+	if _, err := Route(SubjectPrefix+eventSafeApproved, ev, testNow, time.Minute); err == nil {
+		t.Fatal("accepted non-hex Safe transaction hash")
+	}
+}
+
 func TestRouteRejectsMalformedEvents(t *testing.T) {
 	valid := body("message.created", "direct", 5, 1, member(2, addrBob, true), testNow)
 	tests := map[string]struct {
