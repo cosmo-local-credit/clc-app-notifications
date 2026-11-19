@@ -9,30 +9,46 @@ import (
 type (
 	// EventData is the jsonb stored on a notification.
 	EventData struct {
-		TargetURL           string `json:"targetUrl"`
-		WalletAddressTarget string `json:"walletAddressTarget"`
-		VoucherID           string `json:"voucherId,omitempty"`
-		Amount              string `json:"amount,omitempty"`
-		Symbol              string `json:"symbol,omitempty"`
-		TxHash              string `json:"txHash,omitempty"`
-		From                string `json:"from,omitempty"`
-		ConversationID      string `json:"conversationId,omitempty"`
+		TargetURL           string     `json:"targetUrl"`
+		WalletAddressTarget string     `json:"walletAddressTarget"`
+		VoucherID           string     `json:"voucherId,omitempty"`
+		Amount              string     `json:"amount,omitempty"`
+		Symbol              string     `json:"symbol,omitempty"`
+		TxHash              string     `json:"txHash,omitempty"`
+		From                string     `json:"from,omitempty"`
+		ConversationID      string     `json:"conversationId,omitempty"`
+		ActorAddress        string     `json:"actorAddress,omitempty"`
+		ActorUsername       string     `json:"actorUsername,omitempty"`
+		SafeAddress         string     `json:"safeAddress,omitempty"`
+		SafeTxHash          string     `json:"safeTxHash,omitempty"`
+		Resources           []Resource `json:"resources,omitempty"`
+	}
+
+	Resource struct {
+		Kind    string `json:"kind"`
+		Address string `json:"address"`
+		Name    string `json:"name"`
 	}
 
 	// Payload is the realtime and push body. Priority is omitted on purpose.
 	Payload struct {
-		NotificationID      string `json:"notificationId"`
-		Kind                string `json:"kind"`
-		Title               string `json:"title"`
-		Body                string `json:"body"`
-		CreatedAt           string `json:"createdAt"`
-		TargetURL           string `json:"targetUrl"`
-		WalletAddressTarget string `json:"walletAddressTarget,omitempty"`
-		Revision            int64  `json:"revision"`
-		VoucherID           string `json:"voucherId,omitempty"`
-		ConversationID      string `json:"conversationId,omitempty"`
-		RegistrationID      string `json:"registrationId,omitempty"`
-		DeliveryExpiresAt   string `json:"deliveryExpiresAt,omitempty"`
+		NotificationID      string     `json:"notificationId"`
+		Kind                string     `json:"kind"`
+		Title               string     `json:"title"`
+		Body                string     `json:"body"`
+		CreatedAt           string     `json:"createdAt"`
+		TargetURL           string     `json:"targetUrl"`
+		WalletAddressTarget string     `json:"walletAddressTarget,omitempty"`
+		Revision            int64      `json:"revision"`
+		VoucherID           string     `json:"voucherId,omitempty"`
+		ConversationID      string     `json:"conversationId,omitempty"`
+		ActorAddress        string     `json:"actorAddress,omitempty"`
+		ActorUsername       string     `json:"actorUsername,omitempty"`
+		SafeAddress         string     `json:"safeAddress,omitempty"`
+		SafeTxHash          string     `json:"safeTxHash,omitempty"`
+		Resources           []Resource `json:"resources,omitempty"`
+		RegistrationID      string     `json:"registrationId,omitempty"`
+		DeliveryExpiresAt   string     `json:"deliveryExpiresAt,omitempty"`
 	}
 
 	// SyncPublication tells a client to refetch a conversation. It is not a notification.
@@ -92,6 +108,11 @@ func RealtimePayload(id, kind, title, body string, created time.Time, data Event
 		Revision:            revision,
 		VoucherID:           data.VoucherID,
 		ConversationID:      data.ConversationID,
+		ActorAddress:        data.ActorAddress,
+		ActorUsername:       data.ActorUsername,
+		SafeAddress:         data.SafeAddress,
+		SafeTxHash:          data.SafeTxHash,
+		Resources:           data.Resources,
 	}
 }
 

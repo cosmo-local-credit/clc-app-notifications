@@ -46,6 +46,9 @@ const (
 	// KindHelpdeskReply is a support reply in a helpdesk conversation.
 	KindHelpdeskReply       = api.KindHelpdeskReply
 	KindPoolVoucherAdmitted = api.KindPoolVoucherAdmitted
+	KindSafeProposed        = api.KindSafeProposed
+	KindSafeConfirmed       = api.KindSafeConfirmed
+	KindSafeApproved        = api.KindSafeApproved
 
 	// TitleLimit is the maximum title length in characters.
 	TitleLimit = 120
@@ -77,6 +80,12 @@ func New(cfg util.PolicyConfig) Policy {
 	p.Kinds[KindPoolVoucherAdmitted] = Kind{
 		Name: KindPoolVoucherAdmitted, Severity: SeverityMedium,
 		DisplayWait: cfg.Messaging.DisplayWait, AlertLifetime: cfg.Messaging.AlertLifetime,
+	}
+	for _, name := range []string{KindSafeProposed, KindSafeConfirmed, KindSafeApproved} {
+		p.Kinds[name] = Kind{
+			Name: name, Severity: SeverityMedium,
+			DisplayWait: cfg.Messaging.DisplayWait, AlertLifetime: cfg.Messaging.AlertLifetime,
+		}
 	}
 	return p
 }

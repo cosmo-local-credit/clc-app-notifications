@@ -146,6 +146,43 @@ func TestIntakeStoresPoolVoucherAdmission(t *testing.T) {
 	}
 }
 
+func TestIntakeStoresSafeApprovalContext(t *testing.T) {
+	fx := openIntake(t)
+	conversationID := int64(0)
+	push := true
+	safeTxHash := "0x" + strings.Repeat("a", 64)
+	raw, err := json.Marshal(Event{
+		EventID: testEventID, Kind: eventSafeApproved,
+		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
+		Actor:     &Party{UserID: 1, Address: addrAlice},
+		Audience:  []Member{{UserID: 1, Address: addrAlice, Push: &push}, {UserID: 2, Address: addrBob, Push: &push}},
+		Resources: []Resource{{Kind: "pool", Address: addrAdmin, Name: "Community Pool"}},
+		SafeApproval: &SafeApproval{
+			SafeAddress: addrAdmin, SafeTxHash: safeTxHash, Stage: eventSafeApproved,
+			Approvals: 2, ApprovalsRequired: 2,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := fx.intake.process(t.Context(), SubjectPrefix+eventSafeApproved, raw); out.settle != settleAck {
+		t.Fatalf("outcome = %+v", out)
+	}
+	notes := fx.notes(t)
+	if len(notes) != 2 {
+		t.Fatalf("notes = %+v", notes)
+	}
+	for _, note := range notes {
+		if note.Kind != eventSafeApproved || note.Title != "Safe action approved" ||
+			note.Body != "amina signed a Safe action; its threshold was reached for Community Pool." ||
+			note.Data.SafeAddress != addrAdmin || note.Data.SafeTxHash != safeTxHash ||
+			note.Data.ActorAddress != addrAlice || note.Data.ActorUsername != "amina" ||
+			len(note.Data.Resources) != 1 || note.Data.Resources[0].Name != "Community Pool" {
+			t.Fatalf("note = %+v", note)
+		}
+	}
+}
+
 func TestIntakeCopyNamesSenderOrSupport(t *testing.T) {
 	fx := openIntake(t)
 	cases := []struct {
