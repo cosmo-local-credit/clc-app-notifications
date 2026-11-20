@@ -113,14 +113,13 @@ func initWorker() {
 	err := workers.Bootstrap(context.Background(), pgPool, worker.BootstrapOpts{
 		Migrations:      "migrations",
 		Handlers:        ko.HasRole("worker"),
-		TxSlots:         ko.Cyclone.TxSlots,
-		RealtimeWorkers: ko.Cyclone.RealtimeWorkers,
-		PushWorkers:     ko.Cyclone.PushWorkers,
-		MaxReclaims:     ko.Cyclone.MaxReclaims,
-		Retention:       ko.Cyclone.Retention,
+		RealtimeWorkers: ko.River.RealtimeWorkers,
+		PushWorkers:     ko.River.PushWorkers,
+		RescueAfter:     ko.River.RescueAfter,
+		Retention:       ko.River.Retention,
 	})
 	if err != nil {
-		fatal("cyclone", err)
+		fatal("river", err)
 	}
 }
 
@@ -128,7 +127,7 @@ func initAPI() {
 	if httpHandler != nil {
 		return
 	}
-	server, err := api.New(lo, pgPool, pg, directory, workers.Client(), ko)
+	server, err := api.New(lo, pgPool, pg, directory, ko)
 	if err != nil {
 		fatal("api", err)
 	}
@@ -204,7 +203,7 @@ func newPool(dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	if cfg.ConnConfig.RuntimeParams == nil {
 		cfg.ConnConfig.RuntimeParams = map[string]string{}
 	}
-	// Cyclone rejects a pool whose default isolation is not read committed.
+	// Keep receipt and dispatch transactions at read committed.
 	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "read committed"
 	return pgxpool.NewWithConfig(context.Background(), cfg)
 }

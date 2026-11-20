@@ -5,7 +5,6 @@ package messaging
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -19,11 +18,12 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/policy"
 	"github.com/cosmo-local-credit/clc-notifications/internal/push"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
+	"github.com/cosmo-local-credit/clc-notifications/internal/testdb"
 	"github.com/cosmo-local-credit/clc-notifications/internal/util"
 	"github.com/cosmo-local-credit/clc-notifications/internal/wire"
 	"github.com/cosmo-local-credit/clc-notifications/internal/worker"
-	"github.com/wafer-labs/cyclone"
-	"github.com/wafer-labs/cyclone/cyclonetest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type (
@@ -43,20 +43,12 @@ type (
 	}
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("CYCLONETEST_DSN") == "" && os.Getenv("NOTIFICATIONS_TEST_DSN") != "" {
-		if err := os.Setenv("CYCLONETEST_DSN", os.Getenv("NOTIFICATIONS_TEST_DSN")); err != nil {
-			panic(err)
-		}
-	}
-	os.Exit(m.Run())
-}
+func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }
 
 // A messaging event reaches Web Push only on installations that declared its
 // kind, and a stale event reaches neither realtime nor push.
 func TestMessagingPushHonorsGateAndStaleness(t *testing.T) {
-	env := cyclonetest.New(t, cyclonetest.WithAutoStart(false), cyclonetest.WithMaxConns(32),
-		cyclonetest.WithWorkers(1), cyclonetest.WithTxSlots(1))
+	pool := testdb.Open(t)
 	ctx := context.Background()
 	pg := goodStore(t)
 	wallet, err := authn.CanonicalAddress(addrBob)
@@ -74,23 +66,20 @@ func TestMessagingPushHonorsGateAndStaleness(t *testing.T) {
 		Realtime: absentRealtime{published: &published, mu: mu}, Push: sender,
 		Directory: coreDirectory{users: users},
 	})
-	if err := service.Bootstrap(ctx, env.Pool(), worker.BootstrapOpts{
-		Migrations: migrationsDir(t), Handlers: true, TxSlots: 2, RealtimeWorkers: 1,
-		PushWorkers: 1, MaxReclaims: 3, Retention: time.Hour,
+	if err := service.Bootstrap(ctx, pool, worker.BootstrapOpts{
+		Migrations: migrationsDir(t), Handlers: true, RealtimeWorkers: 1,
+		PushWorkers: 1, RescueAfter: 2 * time.Minute, Retention: time.Hour,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	startCtx, cancel := context.WithCancel(context.Background())
-	errCh := make(chan error, 1)
-	go func() { errCh <- service.Start(startCtx) }()
+	require.NoError(t, service.Start(ctx))
 	t.Cleanup(func() {
-		cancel()
-		if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
-			t.Errorf("worker start: %v", err)
-		}
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, service.Shutdown(stopCtx))
 	})
 
-	tx, err := env.Pool().Begin(ctx)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +107,7 @@ func TestMessagingPushHonorsGateAndStaleness(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	intake := New(Opts{
-		Logger: slog.New(slog.DiscardHandler), Pool: env.Pool(), Store: pg,
+		Logger: slog.New(slog.DiscardHandler), Pool: pool, Store: pg,
 		Directory: &memoryDirectory{users: users, names: map[string]string{"1": "amina"}},
 		Worker:    service, Realtime: &recordingPublisher{},
 		Rules: policy.New(util.PolicyConfig{
@@ -127,43 +116,47 @@ func TestMessagingPushHonorsGateAndStaleness(t *testing.T) {
 		}),
 	}, Config{ResolveNak: time.Second, DBNak: time.Second, StaleAfter: 10 * time.Minute})
 
-	deliver := func(eventID string, occurred time.Time) {
+	deliver := func(eventID string, occurred time.Time, expectPush bool) {
 		t.Helper()
 		raw := strings.Replace(body("message.created", "direct", 42, 1, member(2, addrBob, true), occurred), testEventID, eventID, 1)
 		if out := intake.process(ctx, "MESSAGING.message.created", []byte(raw)); out.settle != settleAck {
 			t.Fatalf("outcome = %+v", out)
 		}
-		var runID string
-		if err := env.Pool().QueryRow(ctx, `SELECT run_id FROM notifications WHERE event_id = $1`, "messaging:"+eventID).Scan(&runID); err != nil {
-			t.Fatal(err)
-		}
-		if status := env.RunUntilComplete(cyclone.RunID(runID)); status.State != cyclone.RunCompleted {
-			t.Fatalf("fanout = %+v", status)
-		}
-		rows, err := env.Pool().Query(ctx, `
-			SELECT d.run_id FROM notification_deliveries d
-			JOIN notifications n ON n.id = d.notification_id
-			WHERE n.event_id = $1`, "messaging:"+eventID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var runs []string
-		for rows.Next() {
-			var run string
-			if err := rows.Scan(&run); err != nil {
-				t.Fatal(err)
+
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			var completed bool
+			err := pool.QueryRow(t.Context(), `
+				SELECT j.state = 'completed'
+				FROM river_job j JOIN notifications n ON n.id::text = j.args->>'notification_id'
+				WHERE n.event_id = $1 AND j.kind = 'notification.in_app'
+			`, "messaging:"+eventID).Scan(&completed)
+			if assert.NoError(collect, err) {
+				assert.True(collect, completed)
 			}
-			runs = append(runs, run)
+		}, 10*time.Second, 20*time.Millisecond)
+
+		want := 0
+		if expectPush {
+			want = 1
 		}
-		rows.Close()
-		for _, run := range runs {
-			env.RunUntilComplete(cyclone.RunID(run))
-		}
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			var total, accepted int
+			err := pool.QueryRow(t.Context(), `
+				SELECT count(*), count(*) FILTER (WHERE d.status = 'accepted')
+				FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id
+				WHERE n.event_id = $1
+			`, "messaging:"+eventID).Scan(&total, &accepted)
+			if assert.NoError(collect, err) {
+				assert.Equal(collect, want, total)
+				assert.Equal(collect, want, accepted)
+			}
+		}, 10*time.Second, 20*time.Millisecond)
+
 	}
 
-	deliver("11111111-1111-4111-8111-111111111111", now)
+	deliver("11111111-1111-4111-8111-111111111111", now, true)
 	var targets []string
-	if err := env.Pool().QueryRow(ctx, `
+	if err := pool.QueryRow(ctx, `
 		SELECT array_agg(l.device_id ORDER BY l.device_id) FROM notification_deliveries d
 		JOIN notification_device_links l ON l.id = d.device_link_id`).Scan(&targets); err != nil {
 		t.Fatal(err)
@@ -180,7 +173,7 @@ func TestMessagingPushHonorsGateAndStaleness(t *testing.T) {
 		t.Fatalf("push payload = %+v", payload)
 	}
 
-	deliver("22222222-2222-4222-8222-222222222222", now.Add(-11*time.Minute))
+	deliver("22222222-2222-4222-8222-222222222222", now.Add(-11*time.Minute), false)
 	if got := sender.sent(); len(got) != 1 {
 		t.Fatalf("stale event pushed: %v", got)
 	}

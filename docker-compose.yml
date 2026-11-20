@@ -35,8 +35,6 @@ services:
   notifications:
     build:
       context: .
-      secrets:
-        - github_token
     restart: unless-stopped
     ports:
       - "5005:5005"
@@ -59,10 +57,6 @@ services:
         condition: service_started
       centrifugo:
         condition: service_started
-
-secrets:
-  github_token:
-    environment: GITHUB_TOKEN
 
 volumes:
   postgres_data:

@@ -64,9 +64,9 @@ func (s *Store) InsertDelivery(ctx context.Context, db DB, notificationID, targe
 	return id, true, nil
 }
 
-// SetDeliveryRun stores the independent push run id.
-func (s *Store) SetDeliveryRun(ctx context.Context, db DB, id, runID string) error {
-	_, err := db.Exec(ctx, s.q.SetDeliveryRun, id, runID)
+// SetDeliveryJob stores the independent River push job ID.
+func (s *Store) SetDeliveryJob(ctx context.Context, db DB, id string, jobID int64) error {
+	_, err := db.Exec(ctx, s.q.SetDeliveryJob, id, jobID)
 	return err
 }
 
@@ -148,7 +148,7 @@ func (s *Store) recordDeliveryChange(ctx context.Context, db DB, query, id, valu
 	return s.appendChange(ctx, db, userID, notificationID, false)
 }
 
-// ReconcileDeliveries records terminal runs before Cyclone retention removes their execution history.
+// ReconcileDeliveries records terminal jobs before River removes their execution history.
 func (s *Store) ReconcileDeliveries(ctx context.Context, db DB) error {
 	rows, err := db.Query(ctx, s.q.ReconcileDeliveries)
 	if err != nil {

@@ -11,10 +11,10 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (notification_id, channel, target_id) DO NOTHING
 RETURNING id::text;
 
--- name: set-delivery-run
+-- name: set-delivery-job
 -- $1 id
--- $2 run_id
-UPDATE notification_deliveries SET run_id = $2 WHERE id = $1;
+-- $2 job_id
+UPDATE notification_deliveries SET river_job_id = $2 WHERE id = $1;
 
 -- name: load-push-delivery
 -- $1 id
@@ -99,15 +99,15 @@ SELECT
     CASE
         WHEN d.status <> 'queued' THEN d.status
         WHEN r.state = 'cancelled' THEN 'cancelled'
-        WHEN r.state IN ('failed', 'completed') OR (d.run_id IS NOT NULL AND r.id IS NULL)
+        WHEN r.state IN ('discarded', 'completed') OR (d.river_job_id IS NOT NULL AND r.id IS NULL)
             THEN CASE WHEN d.not_after <= now() THEN 'expired' ELSE 'failed' END
         ELSE d.status
     END,
     d.accepted_at
 FROM notification_deliveries d
 LEFT JOIN LATERAL (
-    SELECT id, state FROM cyclone_v_runs
-    WHERE id = d.run_id::bigint AND d.status = 'queued'
+    SELECT id, state FROM river_job
+    WHERE id = d.river_job_id AND d.status = 'queued'
 ) r ON true
 WHERE d.notification_id = $1
 ORDER BY d.created_at;
@@ -118,15 +118,15 @@ SELECT d.notification_id::text,
     CASE
         WHEN d.status <> 'queued' THEN d.status
         WHEN r.state = 'cancelled' THEN 'cancelled'
-        WHEN r.state IN ('failed', 'completed') OR (d.run_id IS NOT NULL AND r.id IS NULL)
+        WHEN r.state IN ('discarded', 'completed') OR (d.river_job_id IS NOT NULL AND r.id IS NULL)
             THEN CASE WHEN d.not_after <= now() THEN 'expired' ELSE 'failed' END
         ELSE d.status
     END,
     d.accepted_at
 FROM notification_deliveries d
 LEFT JOIN LATERAL (
-    SELECT id, state FROM cyclone_v_runs
-    WHERE id = d.run_id::bigint AND d.status = 'queued'
+    SELECT id, state FROM river_job
+    WHERE id = d.river_job_id AND d.status = 'queued'
 ) r ON true
 WHERE d.notification_id::text = ANY($1::text[])
 ORDER BY d.created_at;
@@ -141,10 +141,10 @@ WITH selected AS (
         END AS status
     FROM notification_deliveries d
     LEFT JOIN LATERAL (
-        SELECT id, state FROM cyclone_v_runs WHERE id = d.run_id::bigint
+        SELECT id, state FROM river_job WHERE id = d.river_job_id
     ) r ON true
-    WHERE d.status = 'queued' AND d.run_id IS NOT NULL
-      AND (r.state IN ('failed', 'cancelled', 'completed') OR r.id IS NULL)
+    WHERE d.status = 'queued' AND d.river_job_id IS NOT NULL
+      AND (r.state IN ('discarded', 'cancelled', 'completed') OR r.id IS NULL)
     ORDER BY d.created_at, d.id
     LIMIT 500
     FOR UPDATE OF d SKIP LOCKED

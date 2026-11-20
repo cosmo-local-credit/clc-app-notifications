@@ -21,14 +21,9 @@ WITH ins AS (
 )
 SELECT id::text FROM ins;
 
--- name: set-notification-run
--- $1 id
--- $2 run_id
-UPDATE notifications SET run_id = $2 WHERE id = $1;
-
 -- name: lock-notification
 -- $1 id
-SELECT user_id, run_id, displayed_at IS NOT NULL, read_at IS NOT NULL
+SELECT user_id, displayed_at IS NOT NULL, read_at IS NOT NULL
 FROM notifications
 WHERE id = $1
 FOR UPDATE;
@@ -48,7 +43,7 @@ WHERE id = $1;
 
 -- name: load-notification-view
 -- $1 id
-SELECT id::text, user_id, kind, severity, title, body, data, run_id,
+SELECT id::text, user_id, kind, severity, title, body, data,
        displayed_at, read_at, delivery_expires_at, created_at
 FROM notifications
 WHERE id = $1;

@@ -1,13 +1,17 @@
 package worker
 
 import (
+	"context"
 	"time"
 
-	"github.com/wafer-labs/cyclone"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 )
 
-// PruneSwaps deletes pool swap rows older than 7 days.
-func (w *Worker) PruneSwaps(ctx cyclone.Context, _ struct{}) error {
+// pruneSwaps deletes pool swap rows older than 7 days.
+func (w *Worker) pruneSwaps(ctx context.Context, job *river.Job[pruneSwapsArgs]) error {
 	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour)
-	return w.pg.DeleteSwapsBefore(ctx, ctx.CompletionTx(), cutoff)
+	return completeJob(ctx, w.pool, job, func(tx pgx.Tx) error {
+		return w.pg.DeleteSwapsBefore(ctx, tx, cutoff)
+	})
 }

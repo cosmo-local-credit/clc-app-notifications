@@ -47,7 +47,6 @@ type (
 	storedNote struct {
 		EventID, UserID, Kind, Title, Body string
 		Data                               wire.EventData
-		RunID                              *string
 		Expires                            time.Time
 	}
 )
@@ -64,7 +63,7 @@ func TestIntakeStoresAlertsAndSyncsOthers(t *testing.T) {
 	}
 	note := notes[0]
 	if note.EventID != "messaging:"+testEventID || note.UserID != "2" || note.Kind != "message.received" ||
-		note.Title != "New message" || note.Body != "amina sent you a message." || note.RunID == nil {
+		note.Title != "New message" || note.Body != "amina sent you a message." {
 		t.Fatalf("note = %+v", note)
 	}
 	wallet, err := authn.CanonicalAddress(addrBob)
@@ -84,7 +83,7 @@ func TestIntakeStoresAlertsAndSyncsOthers(t *testing.T) {
 		t.Fatalf("alerted member got a sync publication: %v", got)
 	}
 	var runs int
-	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM cyclone_v_runs WHERE workflow = 'notification.fanout'`).Scan(&runs); err != nil {
+	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'notification.in_app'`).Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
 	if runs != 1 {
@@ -98,7 +97,7 @@ func TestIntakeStoresAlertsAndSyncsOthers(t *testing.T) {
 	if n := len(fx.notes(t)); n != 1 {
 		t.Fatalf("replay notes = %d", n)
 	}
-	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM cyclone_v_runs WHERE workflow = 'notification.fanout'`).Scan(&runs); err != nil {
+	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'notification.in_app'`).Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
 	if runs != 1 {
@@ -276,14 +275,26 @@ func TestIntakeSettlement(t *testing.T) {
 	fx.dir.down = false
 
 	// A failed commit is retried, and no sync goes out before it commits.
-	fx.intake.pg = brokenStore(t)
+	if _, err := fx.pool.Exec(t.Context(), `ALTER TABLE river_job ADD CONSTRAINT reject_in_app CHECK (kind <> 'notification.in_app')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := fx.pool.Exec(context.Background(), `ALTER TABLE river_job DROP CONSTRAINT IF EXISTS reject_in_app`); err != nil {
+			t.Error(err)
+		}
+	})
 	if out := fx.intake.process(t.Context(), "MESSAGING.message.created", []byte(raw)); out.settle != settleNak || out.delay != 2*time.Second {
 		t.Fatalf("commit failure = %+v", out)
 	}
 	if len(fx.pub.messages("1")) != 0 {
 		t.Fatal("synced before commit")
 	}
-	fx.intake.pg = goodStore(t)
+	if n := len(fx.notes(t)); n != 0 {
+		t.Fatalf("enqueue failure stored %d notes", n)
+	}
+	if _, err := fx.pool.Exec(t.Context(), "ALTER TABLE river_job DROP CONSTRAINT reject_in_app"); err != nil {
+		t.Fatal(err)
+	}
 
 	// A lost sync publication costs only latency; the event is still acked.
 	fx.pub.fail = true
@@ -393,7 +404,7 @@ func openIntake(t *testing.T) intakeFixture {
 		RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE cyclone_runs RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE river_job RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	pub := &recordingPublisher{}
@@ -412,7 +423,7 @@ func openIntake(t *testing.T) intakeFixture {
 func (fx intakeFixture) notes(t *testing.T) []storedNote {
 	t.Helper()
 	rows, err := fx.pool.Query(t.Context(), `
-		SELECT event_id, user_id, kind, title, body, data, run_id, delivery_expires_at
+		SELECT event_id, user_id, kind, title, body, data, delivery_expires_at
 		FROM notifications ORDER BY created_at, id`)
 	if err != nil {
 		t.Fatal(err)
@@ -422,7 +433,7 @@ func (fx intakeFixture) notes(t *testing.T) []storedNote {
 	for rows.Next() {
 		var note storedNote
 		var raw json.RawMessage
-		if err := rows.Scan(&note.EventID, &note.UserID, &note.Kind, &note.Title, &note.Body, &raw, &note.RunID, &note.Expires); err != nil {
+		if err := rows.Scan(&note.EventID, &note.UserID, &note.Kind, &note.Title, &note.Body, &raw, &note.Expires); err != nil {
 			t.Fatal(err)
 		}
 		note.Data = wire.DecodeEventData(raw)
@@ -440,16 +451,6 @@ func goodStore(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.New(queries)
-}
-
-func brokenStore(t *testing.T) *store.Store {
-	t.Helper()
-	queries, err := store.LoadQueries()
-	if err != nil {
-		t.Fatal(err)
-	}
-	queries.SetNotificationRun = "UPDATE missing_notification_table SET run_id = $2 WHERE id = $1"
 	return store.New(queries)
 }
 

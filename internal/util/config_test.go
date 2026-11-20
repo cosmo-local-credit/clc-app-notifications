@@ -115,11 +115,10 @@ db_nak = "2s"
 swap_wait = "2s"
 swap_wait_attempts = 5
 
-[cyclone]
-tx_slots = 8
+[river]
 realtime_workers = 2
 push_workers = 2
-max_reclaims = 5
+rescue_after = "2m"
 retention = "168h"
 
 [inbox]

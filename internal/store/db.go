@@ -9,7 +9,7 @@ import (
 )
 
 type (
-	// DB is the executor shared by the pool, a transaction, and a Cyclone completion tx.
+	// DB is the executor shared by the pool and a transaction.
 	DB interface {
 		Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)

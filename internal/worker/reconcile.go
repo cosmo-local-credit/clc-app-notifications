@@ -1,10 +1,15 @@
 package worker
 
 import (
-	"github.com/wafer-labs/cyclone"
+	"context"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 )
 
-// Reconcile preserves terminal outcomes independently of best-effort Cyclone event hooks.
-func (w *Worker) Reconcile(ctx cyclone.Context, _ struct{}) error {
-	return w.pg.ReconcileDeliveries(ctx, ctx.CompletionTx())
+// reconcile persists terminal outcomes independently of River's job retention.
+func (w *Worker) reconcile(ctx context.Context, job *river.Job[reconcileArgs]) error {
+	return completeJob(ctx, w.pool, job, func(tx pgx.Tx) error {
+		return w.pg.ReconcileDeliveries(ctx, tx)
+	})
 }

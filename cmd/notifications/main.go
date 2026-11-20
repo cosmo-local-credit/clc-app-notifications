@@ -39,6 +39,12 @@ func main() {
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	defer workerCancel()
 
+	if ko.HasRole("worker") {
+		if err := workers.Start(workerCtx); err != nil {
+			fatal("start River workers", err)
+		}
+	}
+
 	var bridgeWG sync.WaitGroup
 	var restWG sync.WaitGroup
 	if bridgeRun != nil {
@@ -61,13 +67,6 @@ func main() {
 			}
 		})
 	}
-	if ko.HasRole("worker") {
-		restWG.Go(func() {
-			if err := workers.Start(workerCtx); err != nil && !errors.Is(err, context.Canceled) {
-				lo.Error("worker stopped", "error", err)
-			}
-		})
-	}
 
 	<-sigCtx.Done()
 	lo.Info("shutdown started")
@@ -77,7 +76,7 @@ func main() {
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), ko.Service.Shutdown)
 	defer cancelShutdown()
 	if err := workers.Shutdown(shutdownCtx); err != nil {
-		lo.Error("cyclone shutdown failed", "error", err)
+		lo.Error("river shutdown failed", "error", err)
 		return
 	}
 	workerCancel()

@@ -13,7 +13,6 @@ type (
 	// Queries are the named application statements.
 	Queries struct {
 		InsertNotification         string `query:"insert-notification"`
-		SetNotificationRun         string `query:"set-notification-run"`
 		LockNotification           string `query:"lock-notification"`
 		MarkDisplayed              string `query:"mark-displayed"`
 		MarkRead                   string `query:"mark-read"`
@@ -38,7 +37,7 @@ type (
 		SelectDeviceKinds          string `query:"select-device-kinds"`
 		UpdateDeviceKinds          string `query:"update-device-kinds"`
 		InsertDelivery             string `query:"insert-delivery"`
-		SetDeliveryRun             string `query:"set-delivery-run"`
+		SetDeliveryJob             string `query:"set-delivery-job"`
 		LoadPushDelivery           string `query:"load-push-delivery"`
 		RecordDeliveryStatus       string `query:"record-delivery-status"`
 		RecordDeliveryAccepted     string `query:"record-delivery-accepted"`
