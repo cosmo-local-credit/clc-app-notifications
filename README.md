@@ -196,6 +196,13 @@ Centrifugo and Web Push messages use this body:
     "revision": Number,
     "voucherId": String,
     "conversationId": String,
+    "safeAddress": String,
+    "safeTxHash": String,
+    "resources": Array,
+    "approvals": Number,
+    "approvalsRequired": Number,
+    "safeAction": String,
+    "transactionKind": String,
     "registrationId": String,
     "deliveryExpiresAt": String,
 }
@@ -212,6 +219,8 @@ Centrifugo and Web Push messages use this body:
 | `message.accepted` | `Request accepted` | `<sender> accepted your message request.` | `/messages/<id>`    |
 | `helpdesk.reply`   | `Support replied`  | `Support sent you a message.`             | `/messages/<id>`    |
 | `pool.voucher_admitted` | `Voucher added to Pool` | `<voucher> was approved in <pool>.` | `/pools/<address>` |
+| `safe.proposed` / `safe.confirmed` / `safe.approved` | Safe action milestone | Actor, action, resource and signer progress | Activity notification |
+| `safe.rejection_proposed` / `safe.rejection_confirmed` / `safe.rejection_approved` | Safe rejection milestone | Actor, resource and signer progress | Activity notification |
 
 `<sender>` is the actor's `username` in clc-core, or `Someone`. The messaging
 kinds set `conversationId`, a decimal string.
@@ -258,8 +267,10 @@ Each clc-core event lists an `audience`, and each member has `push`.
   `message.received` and `message.request` for direct conversations,
   `message.accepted` for the requester, and `helpdesk.reply` for a support
   reply. A `pool.voucher_admitted` resource event notifies the current Pool and
-  Voucher owner targets. Nobody is notified about their own action, and admins
-  get no push merely because of their role.
+  Voucher owner targets. Safe action and rejection milestones notify every
+  registered current signer, including the signer who produced the milestone.
+  Other messaging events do not notify the actor, and admins get no push merely
+  because of their role.
 - Every other member gets a sync publication. It stores nothing and makes no
   Cyclone run. A lost one only delays the app, which also polls.
 - The event is acked after the notifications and their fanout runs commit, and

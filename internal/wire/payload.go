@@ -22,12 +22,18 @@ type (
 		SafeAddress         string     `json:"safeAddress,omitempty"`
 		SafeTxHash          string     `json:"safeTxHash,omitempty"`
 		Resources           []Resource `json:"resources,omitempty"`
+		Approvals           int        `json:"approvals,omitempty"`
+		ApprovalsRequired   int        `json:"approvalsRequired,omitempty"`
+		SafeAction          string     `json:"safeAction,omitempty"`
+		TransactionKind     string     `json:"transactionKind,omitempty"`
 	}
 
 	Resource struct {
-		Kind    string `json:"kind"`
-		Address string `json:"address"`
-		Name    string `json:"name"`
+		Kind           string `json:"kind"`
+		Address        string `json:"address"`
+		Name           string `json:"name"`
+		VoucherAddress string `json:"voucherAddress,omitempty"`
+		VoucherName    string `json:"voucherName,omitempty"`
 	}
 
 	// Payload is the realtime and push body. Priority is omitted on purpose.
@@ -47,6 +53,10 @@ type (
 		SafeAddress         string     `json:"safeAddress,omitempty"`
 		SafeTxHash          string     `json:"safeTxHash,omitempty"`
 		Resources           []Resource `json:"resources,omitempty"`
+		Approvals           int        `json:"approvals,omitempty"`
+		ApprovalsRequired   int        `json:"approvalsRequired,omitempty"`
+		SafeAction          string     `json:"safeAction,omitempty"`
+		TransactionKind     string     `json:"transactionKind,omitempty"`
 		RegistrationID      string     `json:"registrationId,omitempty"`
 		DeliveryExpiresAt   string     `json:"deliveryExpiresAt,omitempty"`
 	}
@@ -113,6 +123,10 @@ func RealtimePayload(id, kind, title, body string, created time.Time, data Event
 		SafeAddress:         data.SafeAddress,
 		SafeTxHash:          data.SafeTxHash,
 		Resources:           data.Resources,
+		Approvals:           data.Approvals,
+		ApprovalsRequired:   data.ApprovalsRequired,
+		SafeAction:          data.SafeAction,
+		TransactionKind:     data.TransactionKind,
 	}
 }
 

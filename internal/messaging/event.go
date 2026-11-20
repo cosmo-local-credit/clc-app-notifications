@@ -75,12 +75,15 @@ type (
 	}
 
 	SafeApproval struct {
-		SafeAddress       string `json:"safeAddress"`
-		SafeTxHash        string `json:"safeTxHash"`
-		Stage             string `json:"stage"`
-		Approvals         int    `json:"approvals"`
-		ApprovalsRequired int    `json:"approvalsRequired"`
-		Proposed          bool   `json:"proposed"`
+		SafeAddress         string   `json:"safeAddress"`
+		SafeTxHash          string   `json:"safeTxHash"`
+		Stage               string   `json:"stage"`
+		Approvals           int      `json:"approvals"`
+		ApprovalsRequired   int      `json:"approvalsRequired"`
+		Proposed            bool     `json:"proposed"`
+		TransactionKind     string   `json:"transactionKind"`
+		Action              string   `json:"action"`
+		RejectsSafeTxHashes []string `json:"rejectsSafeTxHashes"`
 	}
 )
 
@@ -88,24 +91,27 @@ const (
 	// SubjectPrefix is the stream's subject namespace. The kind follows it.
 	SubjectPrefix = "MESSAGING."
 
-	eventMessageCreated              = "message.created"
-	eventConversationRequested       = "conversation.requested"
-	eventConversationAccepted        = "conversation.accepted"
-	eventConversationDeclined        = "conversation.declined"
-	eventConversationRevoked         = "conversation.revoked"
-	eventHelpdeskStatusChanged       = "helpdesk.status_changed"
-	eventConversationRead            = "conversation.read"
-	eventBlockChanged                = "block.changed"
-	eventPoolVoucherAdmitted         = "pool.voucher_admitted"
-	eventSafeProposed                = "safe.proposed"
-	eventSafeConfirmed               = "safe.confirmed"
-	eventSafeApproved                = "safe.approved"
-	conversationDirect               = "direct"
-	conversationHelpdesk             = "helpdesk"
-	maxAudience                      = 16
-	maxKindLength                    = 64
-	eventIDPrefix                    = "messaging:"
-	noConversation             int64 = 0
+	eventMessageCreated               = "message.created"
+	eventConversationRequested        = "conversation.requested"
+	eventConversationAccepted         = "conversation.accepted"
+	eventConversationDeclined         = "conversation.declined"
+	eventConversationRevoked          = "conversation.revoked"
+	eventHelpdeskStatusChanged        = "helpdesk.status_changed"
+	eventConversationRead             = "conversation.read"
+	eventBlockChanged                 = "block.changed"
+	eventPoolVoucherAdmitted          = "pool.voucher_admitted"
+	eventSafeProposed                 = "safe.proposed"
+	eventSafeConfirmed                = "safe.confirmed"
+	eventSafeApproved                 = "safe.approved"
+	eventSafeRejectionProposed        = "safe.rejection_proposed"
+	eventSafeRejectionConfirmed       = "safe.rejection_confirmed"
+	eventSafeRejectionApproved        = "safe.rejection_approved"
+	conversationDirect                = "direct"
+	conversationHelpdesk              = "helpdesk"
+	maxAudience                       = 16
+	maxKindLength                     = 64
+	eventIDPrefix                     = "messaging:"
+	noConversation              int64 = 0
 )
 
 // ParseEvent decodes one publication. A string id or a fractional id is malformed.
@@ -189,7 +195,8 @@ func Route(subject string, ev Event, now time.Time, skew time.Duration) (Plan, e
 }
 
 func isSafeApprovalKind(kind string) bool {
-	return kind == eventSafeProposed || kind == eventSafeConfirmed || kind == eventSafeApproved
+	return kind == eventSafeProposed || kind == eventSafeConfirmed || kind == eventSafeApproved ||
+		kind == eventSafeRejectionProposed || kind == eventSafeRejectionConfirmed || kind == eventSafeRejectionApproved
 }
 
 func validateSafeApproval(ev Event) error {
@@ -197,6 +204,7 @@ func validateSafeApproval(ev Event) error {
 		!validAddress(ev.SafeApproval.SafeAddress) || !validTransactionHash(ev.SafeApproval.SafeTxHash) ||
 		ev.SafeApproval.Stage != ev.Kind || ev.SafeApproval.Approvals < 1 ||
 		ev.SafeApproval.ApprovalsRequired < 1 ||
+		(ev.SafeApproval.TransactionKind != "" && ev.SafeApproval.TransactionKind != "action" && ev.SafeApproval.TransactionKind != "rejection") ||
 		len(ev.Resources) == 0 {
 		return fmt.Errorf("safe approval")
 	}
