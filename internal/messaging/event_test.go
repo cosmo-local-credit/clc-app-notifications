@@ -163,6 +163,7 @@ func TestRouteSafeApprovalAlertsEverySignerIncludingActor(t *testing.T) {
 		SafeApproval: &SafeApproval{
 			SafeAddress: addrAdmin, SafeTxHash: "0x" + strings.Repeat("a", 64),
 			Stage: eventSafeApproved, Approvals: 2, ApprovalsRequired: 2,
+			TransactionKind: "action", Action: "approve_voucher",
 		},
 	}
 	plan, err := Route(SubjectPrefix+eventSafeApproved, ev, testNow, time.Minute)
@@ -183,6 +184,31 @@ func TestRouteSafeApprovalAlertsEverySignerIncludingActor(t *testing.T) {
 	ev.SafeApproval.SafeTxHash = "0x" + strings.Repeat("z", 64)
 	if _, err := Route(SubjectPrefix+eventSafeApproved, ev, testNow, time.Minute); err == nil {
 		t.Fatal("accepted non-hex Safe transaction hash")
+	}
+}
+
+func TestRouteSafeRejectionAlertsEverySigner(t *testing.T) {
+	conversationID := int64(0)
+	push := true
+	ev := Event{
+		EventID: testEventID, Kind: eventSafeRejectionProposed,
+		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
+		Actor:     &Party{UserID: 1, Address: addrAlice},
+		Audience:  []Member{{UserID: 1, Address: addrAlice, Push: &push}, {UserID: 2, Address: addrBob, Push: &push}},
+		Resources: []Resource{{Kind: "pool", Address: addrAdmin, Name: "Community Pool"}},
+		SafeApproval: &SafeApproval{
+			SafeAddress: addrAdmin, SafeTxHash: "0x" + strings.Repeat("b", 64),
+			Stage: eventSafeRejectionProposed, Approvals: 1, ApprovalsRequired: 2,
+			TransactionKind: "rejection", Action: "reject",
+		},
+	}
+	plan, err := Route(SubjectPrefix+eventSafeRejectionProposed, ev, testNow, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Delivery{{UserID: "1", Kind: eventSafeRejectionProposed}, {UserID: "2", Kind: eventSafeRejectionProposed}}
+	if !slices.Equal(plan.Notify, want) {
+		t.Fatalf("notify = %+v", plan.Notify)
 	}
 }
 

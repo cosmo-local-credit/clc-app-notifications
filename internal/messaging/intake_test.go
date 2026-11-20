@@ -154,12 +154,15 @@ func TestIntakeStoresSafeApprovalContext(t *testing.T) {
 	raw, err := json.Marshal(Event{
 		EventID: testEventID, Kind: eventSafeApproved,
 		OccurredAt: testNow.Format(time.RFC3339), ConversationID: &conversationID,
-		Actor:     &Party{UserID: 1, Address: addrAlice},
-		Audience:  []Member{{UserID: 1, Address: addrAlice, Push: &push}, {UserID: 2, Address: addrBob, Push: &push}},
-		Resources: []Resource{{Kind: "pool", Address: addrAdmin, Name: "Community Pool"}},
+		Actor:    &Party{UserID: 1, Address: addrAlice},
+		Audience: []Member{{UserID: 1, Address: addrAlice, Push: &push}, {UserID: 2, Address: addrBob, Push: &push}},
+		Resources: []Resource{{
+			Kind: "pool", Address: addrAdmin, Name: "Community Pool",
+			VoucherAddress: addrBob, VoucherName: "Local Voucher",
+		}},
 		SafeApproval: &SafeApproval{
 			SafeAddress: addrAdmin, SafeTxHash: safeTxHash, Stage: eventSafeApproved,
-			Approvals: 2, ApprovalsRequired: 2,
+			Approvals: 2, ApprovalsRequired: 2, TransactionKind: "action", Action: "approve_voucher",
 		},
 	})
 	if err != nil {
@@ -174,11 +177,34 @@ func TestIntakeStoresSafeApprovalContext(t *testing.T) {
 	}
 	for _, note := range notes {
 		if note.Kind != eventSafeApproved || note.Title != "Safe action approved" ||
-			note.Body != "amina signed a Safe action; its threshold was reached for Community Pool." ||
+			note.Body != "amina approved adding Local Voucher to Community Pool (2/2 signers)." ||
 			note.Data.SafeAddress != addrAdmin || note.Data.SafeTxHash != safeTxHash ||
 			note.Data.ActorAddress != addrAlice || note.Data.ActorUsername != "amina" ||
-			len(note.Data.Resources) != 1 || note.Data.Resources[0].Name != "Community Pool" {
+			note.Data.Approvals != 2 || note.Data.ApprovalsRequired != 2 ||
+			note.Data.SafeAction != "approve_voucher" || note.Data.TransactionKind != "action" ||
+			len(note.Data.Resources) != 1 || note.Data.Resources[0].Name != "Community Pool" ||
+			note.Data.Resources[0].VoucherName != "Local Voucher" {
 			t.Fatalf("note = %+v", note)
+		}
+	}
+}
+
+func TestSafeApprovalRejectionCopy(t *testing.T) {
+	resources := []Resource{{
+		Kind: "pool", Address: addrAdmin, Name: "Community Pool",
+		VoucherAddress: addrBob, VoucherName: "Local Voucher",
+	}}
+	approval := &SafeApproval{Approvals: 1, ApprovalsRequired: 2, Action: "approve_voucher"}
+	for _, test := range []struct {
+		kind, title, body string
+	}{
+		{eventSafeRejectionProposed, "Safe rejection proposed", "amina proposed a rejection for adding Local Voucher to Community Pool (1/2 signers)."},
+		{eventSafeRejectionConfirmed, "Safe rejection signed", "amina signed the rejection for adding Local Voucher to Community Pool (1/2 signers)."},
+		{eventSafeRejectionApproved, "Safe rejection approved", "amina approved the rejection for adding Local Voucher to Community Pool (1/2 signers)."},
+	} {
+		title, body := safeApprovalCopy(test.kind, "amina", resources, approval)
+		if title != test.title || body != test.body {
+			t.Fatalf("%s = %q, %q", test.kind, title, body)
 		}
 	}
 }

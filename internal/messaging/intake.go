@@ -221,7 +221,7 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 		if delivery.Kind == policy.KindPoolVoucherAdmitted && plan.Resource != nil {
 			title, body, ok = "Voucher added to Pool", plan.Resource.VoucherName+" was approved in "+plan.Resource.Name+".", true
 		} else if isSafeApprovalKind(delivery.Kind) && plan.SafeApproval != nil {
-			title, body = safeApprovalCopy(delivery.Kind, sender, plan.Resources)
+			title, body = safeApprovalCopy(delivery.Kind, sender, plan.Resources, plan.SafeApproval)
 			ok = true
 		} else {
 			title, body, ok = policy.MessagingCopy(delivery.Kind, sender)
@@ -245,8 +245,13 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 			data.ActorUsername = sender
 			data.SafeAddress = plan.SafeApproval.SafeAddress
 			data.SafeTxHash = plan.SafeApproval.SafeTxHash
+			data.Approvals = plan.SafeApproval.Approvals
+			data.ApprovalsRequired = plan.SafeApproval.ApprovalsRequired
+			data.SafeAction = plan.SafeApproval.Action
+			data.TransactionKind = plan.SafeApproval.TransactionKind
 			for _, resource := range plan.Resources {
-				data.Resources = append(data.Resources, wire.Resource{Kind: resource.Kind, Address: resource.Address, Name: resource.Name})
+				data.Resources = append(data.Resources, wire.Resource{Kind: resource.Kind, Address: resource.Address, Name: resource.Name,
+					VoucherAddress: resource.VoucherAddress, VoucherName: resource.VoucherName})
 			}
 		}
 		raw, err := json.Marshal(data)
@@ -279,14 +284,20 @@ func shortenedAddress(address string) string {
 	return address[:6] + "…" + address[len(address)-4:]
 }
 
-func safeApprovalCopy(kind, actor string, resources []Resource) (string, string) {
+func safeApprovalCopy(kind, actor string, resources []Resource, approval *SafeApproval) (string, string) {
 	title := "Safe action signed"
-	verb := "signed a Safe action for "
+	verb := "signed "
 	switch kind {
 	case policy.KindSafeProposed:
-		title, verb = "Safe action proposed", "proposed and signed a Safe action for "
+		title, verb = "Safe action proposed", "proposed "
 	case policy.KindSafeApproved:
-		title, verb = "Safe action approved", "signed a Safe action; its threshold was reached for "
+		title, verb = "Safe action approved", "approved "
+	case policy.KindSafeRejectionProposed:
+		title, verb = "Safe rejection proposed", "proposed a rejection for "
+	case policy.KindSafeRejectionConfirmed:
+		title, verb = "Safe rejection signed", "signed the rejection for "
+	case policy.KindSafeRejectionApproved:
+		title, verb = "Safe rejection approved", "approved the rejection for "
 	}
 	names := make([]string, 0, min(3, len(resources)))
 	for _, resource := range resources[:min(3, len(resources))] {
@@ -296,7 +307,12 @@ func safeApprovalCopy(kind, actor string, resources []Resource) (string, string)
 	if len(resources) > 3 {
 		resourceNames += fmt.Sprintf(" and %d more", len(resources)-3)
 	}
-	return title, actor + " " + verb + resourceNames + "."
+	action := "a Safe action for " + resourceNames
+	if approval.Action == "approve_voucher" && len(resources) > 0 && resources[0].VoucherName != "" {
+		action = "adding " + resources[0].VoucherName + " to " + resources[0].Name
+	}
+	progress := fmt.Sprintf(" (%d/%d signers).", approval.Approvals, approval.ApprovalsRequired)
+	return title, actor + " " + verb + action + progress
 }
 
 // commit stores every notification and its fanout run in one transaction. A
