@@ -17,7 +17,6 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
-	"github.com/wafer-labs/cyclone"
 )
 
 type (
@@ -226,9 +225,7 @@ func (b *Bridge) render(ctx context.Context, ev Event, plan Plan, user core.User
 		DeliveryExpiresAt: policy.ExpiresAt(eventTime, kind.AlertLifetime),
 	}
 	input := worker.FanoutInput{
-		UserID:   user.ID,
-		Severity: string(kind.Severity),
-		AckWait:  kind.DisplayWait,
+		AckWait: kind.DisplayWait,
 	}
 	return note, input, nil
 }
@@ -266,26 +263,20 @@ func (b *Bridge) commit(ctx context.Context, note store.Notification, input work
 	if err != nil {
 		return err
 	}
-	tracked, wakeups := cyclone.TrackWakeups(tx)
-	defer func() { _ = tracked.Rollback(ctx) }()
-	id, created, err := b.pg.InsertNotification(ctx, tracked, note)
+	defer func() { _ = tx.Rollback(ctx) }()
+	id, created, err := b.pg.InsertNotification(ctx, tx, note)
 	if err != nil {
 		return err
 	}
 	if created {
 		input.NotificationID = id
-		runID, err := b.worker.Submit(ctx, tracked, input)
-		if err != nil {
-			return err
-		}
-		if err := b.pg.SetNotificationRun(ctx, tracked, id, string(runID)); err != nil {
+		if err := b.worker.Submit(ctx, tx, input); err != nil {
 			return err
 		}
 	}
-	if err := tracked.Commit(ctx); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	b.worker.PublishWakeups(ctx, wakeups)
 	return nil
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
-	"github.com/wafer-labs/cyclone"
 )
 
 type (
@@ -269,9 +268,7 @@ func (i *Intake) render(ctx context.Context, plan Plan, now time.Time) ([]store.
 			DeliveryExpiresAt: policy.MessagingExpiresAt(plan.OccurredAt, now, kind.AlertLifetime, i.cfg.StaleAfter),
 		})
 		inputs = append(inputs, worker.FanoutInput{
-			UserID:   user.ID,
-			Severity: string(kind.Severity),
-			AckWait:  kind.DisplayWait,
+			AckWait: kind.DisplayWait,
 		})
 	}
 	return notes, inputs, nil
@@ -315,7 +312,7 @@ func safeApprovalCopy(kind, actor string, resources []Resource, approval *SafeAp
 	return title, actor + " " + verb + action + progress
 }
 
-// commit stores every notification and its fanout run in one transaction. A
+// commit stores every notification and its in-app job in one transaction. A
 // replayed event inserts nothing and submits nothing.
 func (i *Intake) commit(ctx context.Context, notes []store.Notification, inputs []worker.FanoutInput) error {
 	if len(notes) == 0 {
@@ -325,10 +322,9 @@ func (i *Intake) commit(ctx context.Context, notes []store.Notification, inputs 
 	if err != nil {
 		return err
 	}
-	tracked, wakeups := cyclone.TrackWakeups(tx)
-	defer func() { _ = tracked.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback(ctx) }()
 	for n, note := range notes {
-		id, created, err := i.pg.InsertNotification(ctx, tracked, note)
+		id, created, err := i.pg.InsertNotification(ctx, tx, note)
 		if err != nil {
 			return err
 		}
@@ -337,18 +333,13 @@ func (i *Intake) commit(ctx context.Context, notes []store.Notification, inputs 
 		}
 		input := inputs[n]
 		input.NotificationID = id
-		runID, err := i.worker.Submit(ctx, tracked, input)
-		if err != nil {
-			return err
-		}
-		if err := i.pg.SetNotificationRun(ctx, tracked, id, string(runID)); err != nil {
+		if err := i.worker.Submit(ctx, tx, input); err != nil {
 			return err
 		}
 	}
-	if err := tracked.Commit(ctx); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	i.worker.PublishWakeups(ctx, wakeups)
 	return nil
 }
 

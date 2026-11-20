@@ -1,93 +1,77 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/core"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
-	"github.com/wafer-labs/cyclone"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 )
 
-// Dispatch queues one independent push run per eligible subscription.
-func (w *Worker) Dispatch(ctx cyclone.Context, in InAppResult, _ cyclone.AnyResult[DisplayAck]) (DispatchResult, error) {
-	result := DispatchResult{NotificationID: in.NotificationID}
-	note, err := w.pg.LoadNotification(ctx, w.pool, in.NotificationID)
+// dispatch queues one independent push job per eligible subscription.
+func (w *Worker) dispatch(ctx context.Context, job *river.Job[dispatchArgs]) error {
+	note, err := w.pg.LoadNotification(ctx, w.pool, job.Args.NotificationID)
 	if errors.Is(err, store.ErrNotFound) {
-		result.Reason = "retired"
-		return result, nil
+		return nil
 	}
 	if err != nil {
-		return result, err
+		return err
 	}
-	if note.Displayed {
-		result.Reason = "displayed"
-		return result, nil
-	}
-	if !note.DeliveryExpiresAt.After(time.Now()) {
-		result.Reason = "expired"
-		return result, nil
+	if note.Displayed || !note.DeliveryExpiresAt.After(time.Now()) {
+		return nil
 	}
 	if err := w.requireApproved(ctx, note.UserID); err != nil {
 		if core.IsPermanent(err) {
-			result.Reason = "not_approved"
-			return result, nil
+			return nil
 		}
-		return result, err
+		return err
 	}
 	subs, err := w.pg.EligibleSubscriptions(ctx, w.pool, note.UserID, note.Kind)
-	if err != nil {
-		return result, err
+	if err != nil || len(subs) == 0 {
+		return err
 	}
-	if len(subs) == 0 {
-		result.Reason = "inbox_only"
-		return result, nil
-	}
-	displayed, err := w.pg.LockNotificationState(ctx, ctx.CompletionTx(), note.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		result.Reason = "retired"
-		return result, nil
-	}
-	if err != nil {
-		return result, err
-	}
-	if displayed || !note.DeliveryExpiresAt.After(time.Now()) {
-		if displayed {
-			result.Reason = "displayed"
-		} else {
-			result.Reason = "expired"
+
+	return completeJob(ctx, w.pool, job, func(tx pgx.Tx) error {
+		displayed, err := w.pg.LockNotificationState(ctx, tx, note.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
 		}
-		return result, nil
-	}
-	for _, sub := range subs {
-		if err := w.queueDelivery(ctx, note, sub); err != nil {
-			return result, err
+		if err != nil {
+			return err
 		}
-	}
-	result.Reason = "fallback_scheduled"
-	return result, nil
+		if displayed || !note.DeliveryExpiresAt.After(time.Now()) {
+			return nil
+		}
+		for _, sub := range subs {
+			if err := w.queueDelivery(ctx, tx, note, sub); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-func (w *Worker) queueDelivery(ctx cyclone.Context, note store.Notification, sub store.PushTarget) error {
-	remaining := time.Until(note.DeliveryExpiresAt)
-	if remaining <= 0 {
+func (w *Worker) queueDelivery(ctx context.Context, tx pgx.Tx, note store.Notification, sub store.PushTarget) error {
+	if !note.DeliveryExpiresAt.After(time.Now()) {
 		return nil
 	}
 	target := sub.LinkID + ":" + sub.SubscriptionID
-	id, inserted, err := w.pg.InsertDelivery(ctx, ctx.CompletionTx(), note.ID, target, sub.LinkID, note.DeliveryExpiresAt)
+	id, inserted, err := w.pg.InsertDelivery(ctx, tx, note.ID, target, sub.LinkID, note.DeliveryExpiresAt)
 	if err != nil || !inserted {
 		return err
 	}
-	runID, err := cyclone.SubmitCompletion(ctx, w.client, w.delivery, DeliveryInput{DeliveryID: id},
-		cyclone.WithRunDeadline(remaining))
+	job, err := w.client.InsertTx(ctx, tx, deliveryArgs{DeliveryID: id, NotAfter: note.DeliveryExpiresAt}, nil)
 	if err != nil {
 		return err
 	}
-	return w.pg.SetDeliveryRun(ctx, ctx.CompletionTx(), id, string(runID))
+	return w.pg.SetDeliveryJob(ctx, tx, id, job.Job.ID)
 }
 
-func (w *Worker) requireApproved(ctx cyclone.Context, userID string) error {
+func (w *Worker) requireApproved(ctx context.Context, userID string) error {
 	if w.directory == nil {
 		return fmt.Errorf("directory is not configured")
 	}

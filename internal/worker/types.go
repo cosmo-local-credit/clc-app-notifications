@@ -8,8 +8,9 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/core"
 	"github.com/cosmo-local-credit/clc-notifications/internal/push"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/wafer-labs/cyclone"
+	"github.com/riverqueue/river"
 )
 
 type (
@@ -24,35 +25,23 @@ type (
 		Send(ctx context.Context, req push.Request) (string, error)
 	}
 
-	// FanoutInput is the notification workflow input. AckWait starts when in_app finishes.
+	// FanoutInput starts an in-app attempt. AckWait starts after the attempt.
 	FanoutInput struct {
-		NotificationID string
-		UserID         string
-		Severity       string
-		AckWait        time.Duration
+		NotificationID string        `json:"notification_id"`
+		AckWait        time.Duration `json:"ack_wait"`
 	}
 
-	// InAppResult is the realtime attempt. Published is not a display receipt.
-	InAppResult struct {
-		FanoutInput
-
-		Published bool
-		Reason    string
+	dispatchArgs struct {
+		NotificationID string `json:"notification_id"`
 	}
 
-	// DisplayAck is the signal payload. The receipt itself is in Postgres.
-	DisplayAck struct{}
-
-	// DispatchResult records why push runs were or were not queued.
-	DispatchResult struct {
-		NotificationID string
-		Reason         string
+	deliveryArgs struct {
+		DeliveryID string    `json:"delivery_id"`
+		NotAfter   time.Time `json:"not_after"`
 	}
 
-	// DeliveryInput is one independent push run.
-	DeliveryInput struct {
-		DeliveryID string
-	}
+	reconcileArgs  struct{}
+	pruneSwapsArgs struct{}
 
 	// Opts are the worker dependencies. New does not connect or migrate.
 	Opts struct {
@@ -63,18 +52,17 @@ type (
 		Directory core.Directory
 	}
 
-	// BootstrapOpts sizes Cyclone and applies migrations. Handlers is false for a producer.
+	// BootstrapOpts sizes River and applies migrations. Handlers is false for a producer.
 	BootstrapOpts struct {
 		Migrations      string
 		Handlers        bool
-		TxSlots         int
 		RealtimeWorkers int
 		PushWorkers     int
-		MaxReclaims     int
+		RescueAfter     time.Duration
 		Retention       time.Duration
 	}
 
-	// Worker registers the fanout handlers and submits runs.
+	// Worker registers and submits notification jobs.
 	Worker struct {
 		lo        *slog.Logger
 		pg        *store.Store
@@ -82,14 +70,33 @@ type (
 		realtime  Realtime
 		push      Pusher
 		directory core.Directory
-		client    *cyclone.Client
-
-		tryInApp   *cyclone.Step[FanoutInput, InAppResult]
-		dispatch   *cyclone.Step[cyclone.Tuple2[InAppResult, cyclone.AnyResult[DisplayAck]], DispatchResult]
-		sendPush   *cyclone.Action[DeliveryInput]
-		reconcile  *cyclone.Action[struct{}]
-		pruneSwaps *cyclone.Action[struct{}]
-		delivery   *cyclone.Workflow[DeliveryInput]
-		Fanout     *cyclone.Workflow[FanoutInput]
+		client    *river.Client[pgx.Tx]
+		handlers  bool
 	}
 )
+
+func (FanoutInput) Kind() string    { return "notification.in_app" }
+func (dispatchArgs) Kind() string   { return "notification.dispatch" }
+func (deliveryArgs) Kind() string   { return "notification.push" }
+func (reconcileArgs) Kind() string  { return "notification.reconcile" }
+func (pruneSwapsArgs) Kind() string { return "notification.prune_swaps" }
+
+func (FanoutInput) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: realtimeQueue, MaxAttempts: 3}
+}
+
+func (dispatchArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: realtimeQueue, MaxAttempts: 5}
+}
+
+func (deliveryArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: pushQueue, MaxAttempts: 10}
+}
+
+func (reconcileArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: maintenanceQueue, MaxAttempts: 5}
+}
+
+func (pruneSwapsArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: maintenanceQueue, MaxAttempts: 5}
+}

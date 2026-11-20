@@ -107,7 +107,7 @@ func testAPI(t *testing.T) (*API, ed25519.PrivateKey) {
 		t.Fatal(err)
 	}
 	block := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: raw})
-	server, err := New(slog.New(slog.DiscardHandler), nil, nil, testDirectory{}, nil, util.Config{
+	server, err := New(slog.New(slog.DiscardHandler), nil, nil, testDirectory{}, util.Config{
 		API: util.APIConfig{PublicKey: string(block)},
 		Centrifugo: util.CentrifugoConfig{
 			HMACSecret: "test-realtime-secret", Audience: "notifications", TokenTTL: time.Hour,

@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
-	"github.com/wafer-labs/cyclone"
 )
 
 type (
@@ -28,7 +27,6 @@ type (
 		pool          *pgxpool.Pool
 		pg            *store.Store
 		directory     core.Directory
-		client        *cyclone.Client
 		publicKey     ed25519.PublicKey
 		cfg           util.Config
 		limit         *limiter
@@ -40,7 +38,7 @@ type (
 )
 
 // New builds the HTTP routes. The caller starts the handler.
-func New(lo *slog.Logger, pool *pgxpool.Pool, pg *store.Store, directory core.Directory, client *cyclone.Client, cfg util.Config) (*API, error) {
+func New(lo *slog.Logger, pool *pgxpool.Pool, pg *store.Store, directory core.Directory, cfg util.Config) (*API, error) {
 	if lo == nil {
 		lo = slog.Default()
 	}
@@ -59,7 +57,6 @@ func New(lo *slog.Logger, pool *pgxpool.Pool, pg *store.Store, directory core.Di
 		pool:          pool,
 		pg:            pg,
 		directory:     directory,
-		client:        client,
 		publicKey:     key,
 		cfg:           cfg,
 		limit:         newLimiter(cfg.Devices.EnrollPerMinute),

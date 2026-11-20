@@ -114,6 +114,40 @@ func TestPoolPayoutSuppression(t *testing.T) {
 	})
 }
 
+func TestTransferAndRiverJobCommitTogether(t *testing.T) {
+	fx := openBridge(t)
+	tx := fx.fresh(t)
+	body := transferBody(tx, 1, addrUser, addrOther)
+	if _, err := fx.pool.Exec(t.Context(), `ALTER TABLE river_job ADD CONSTRAINT reject_tracker_job CHECK (kind <> 'notification.in_app')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := fx.pool.Exec(context.Background(), `ALTER TABLE river_job DROP CONSTRAINT IF EXISTS reject_tracker_job`); err != nil {
+			t.Error(err)
+		}
+	})
+	fx.deliver(t, subjectTransfer, 1, body)
+	if n := fx.notes(t); n != 0 {
+		t.Fatalf("failed enqueue created %d notifications", n)
+	}
+	if _, err := fx.pool.Exec(t.Context(), `ALTER TABLE river_job DROP CONSTRAINT reject_tracker_job`); err != nil {
+		t.Fatal(err)
+	}
+	fx.deliver(t, subjectTransfer, 2, body)
+	fx.deliver(t, subjectTransfer, 3, body)
+	var jobs int
+	if err := fx.pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM river_job j
+		JOIN notifications n ON n.id::text = j.args->>'notification_id'
+		WHERE j.kind = 'notification.in_app'
+	`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.notes(t); n != 1 || jobs != 1 {
+		t.Fatalf("after replay: notifications = %d, jobs = %d", n, jobs)
+	}
+}
+
 func (m memoryDirectory) ApprovedByAddress(_ context.Context, address string) (core.User, error) {
 	user, ok := m.users[strings.ToLower(address)]
 	if !ok {
@@ -202,6 +236,7 @@ func (fx *bridgeFixture) fresh(t *testing.T) string {
 			notification_devices,
 			notifications,
 			notification_tombstones,
+			river_job,
 			pool_swaps
 		RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)

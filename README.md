@@ -26,7 +26,7 @@ One binary runs three roles. Set them in `service.roles`.
 - `api`: device, acknowledgment, inbox sync, and realtime token routes.
 - `bridge`: reads `TRACKER` events, and `MESSAGING` events when
   `messaging.enabled` is set, and stores notifications.
-- `worker`: runs Cyclone jobs for realtime, Web Push, and reconciliation.
+- `worker`: runs River jobs for realtime, Web Push, and reconciliation.
 
 ### Prerequisites
 
@@ -36,7 +36,6 @@ One binary runs three roles. Set them in `service.roles`.
 - NATS JetStream with the `TRACKER` stream from eth-tracker, and the
   `MESSAGING` stream from clc-core for messaging
 - Centrifugo v6
-- A GitHub token that can read `github.com/wafer-labs/cyclone`
 
 See [docker-compose.yml](docker-compose.yml) for a single instance example.
 
@@ -44,16 +43,10 @@ See [docker-compose.yml](docker-compose.yml) for a single instance example.
 
 CI publishes a `linux/amd64` image for each `v*` tag to
 `ghcr.io/cosmo-local-credit/clc-app-notifications`, as the tag and as `latest`.
-The workflow reads the
-`CYCLONE_READ_TOKEN` secret to get the private Cyclone module.
-
-To build locally, give the token as a BuildKit secret. The token does not go
-into the image.
+To build locally:
 
 ```bash
-GITHUB_TOKEN="$(gh auth token)" docker buildx build \
-  --secret id=github_token,env=GITHUB_TOKEN \
-  --tag clc-notifications:latest .
+docker buildx build --tag clc-notifications:latest .
 ```
 
 ### 2. Run the dependencies
@@ -76,6 +69,11 @@ GRANT SELECT ON public.pools TO clc_notifications_core;
 
 Deploy this service before an app version that rejects `swap.completed`.
 Startup migrations retire the old swap rows before the service processes jobs.
+
+If you are upgrading from Cyclone, stop bridge intake and let old notification
+jobs finish and reconcile before deploying River. Bring up the new service with
+the same JetStream consumers. Startup applies the app and River migrations
+before accepting work. See the [cutover plan](docs/river-migration-plan.md).
 
 ### 3. Set the config
 
@@ -125,7 +123,10 @@ Settings to examine for each deployment:
 | `messaging.enabled`        | `true` once clc-core publishes the `MESSAGING` stream. |
 | `centrifugo.websocket_url` | Public browser endpoint. |
 | `push.subscriber`          | Contact URL for push services. |
-| `postgres.max_conns`       | Minimum `cyclone.tx_slots` plus 6. |
+| `postgres.max_conns`       | Shared pool for queries and River work. |
+| `river.realtime_workers`   | Concurrent in-app and dispatch jobs per worker process. |
+| `river.push_workers`       | Concurrent Web Push jobs per worker process. |
+| `river.rescue_after`        | Age before reclaiming a stuck job. The default is 2 minutes. |
 
 ### 4. Run the service
 
@@ -272,8 +273,8 @@ Each clc-core event lists an `audience`, and each member has `push`.
   Other messaging events do not notify the actor, and admins get no push merely
   because of their role.
 - Every other member gets a sync publication. It stores nothing and makes no
-  Cyclone run. A lost one only delays the app, which also polls.
-- The event is acked after the notifications and their fanout runs commit, and
+  River job. A lost one only delays the app, which also polls.
+- The event is acked after the notifications and their in-app jobs commit, and
   after the sync publications are attempted.
 - The notification is stored once for each event and member, keyed by
   `eventId`. A replay after JetStream's duplicate window makes nothing new.
@@ -310,7 +311,7 @@ NOTIFICATIONS_TEST_DSN="postgres://postgres:postgres@localhost:5434/clc_notifica
 
 The database tests share one schema. Do not call `t.Parallel` in them.
 
-`make test-integration` runs the Cyclone workflow tests. It starts Postgres
+`make test-integration` runs the River integration tests. It starts Postgres
 with Docker when no test DSN is set.
 
 `go test -race` needs `CGO_ENABLED=1` and a C compiler.

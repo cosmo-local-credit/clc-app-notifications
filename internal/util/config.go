@@ -35,7 +35,7 @@ type (
 		Push       PushConfig
 		Policy     PolicyConfig
 		Bridge     BridgeConfig
-		Cyclone    CycloneConfig
+		River      RiverConfig
 		Inbox      InboxConfig
 		Devices    DevicesConfig
 		Cursor     CursorConfig
@@ -140,12 +140,11 @@ type (
 		SwapWaitAttempts int
 	}
 
-	// CycloneConfig sizes the worker pool. MaxConns must be at least TxSlots+6.
-	CycloneConfig struct {
-		TxSlots         int
+	// RiverConfig sizes the worker queues and configures job maintenance.
+	RiverConfig struct {
 		RealtimeWorkers int
 		PushWorkers     int
-		MaxReclaims     int
+		RescueAfter     time.Duration
 		Retention       time.Duration
 	}
 
@@ -243,13 +242,12 @@ type (
 			SwapWait         string `koanf:"swap_wait"`
 			SwapWaitAttempts int    `koanf:"swap_wait_attempts"`
 		} `koanf:"bridge"`
-		Cyclone struct {
-			TxSlots         int    `koanf:"tx_slots"`
+		River struct {
 			RealtimeWorkers int    `koanf:"realtime_workers"`
 			PushWorkers     int    `koanf:"push_workers"`
-			MaxReclaims     int    `koanf:"max_reclaims"`
+			RescueAfter     string `koanf:"rescue_after"`
 			Retention       string `koanf:"retention"`
-		} `koanf:"cyclone"`
+		} `koanf:"river"`
 		Inbox struct {
 			PageSize    int    `koanf:"page_size"`
 			CursorTTL   string `koanf:"cursor_ttl"`
@@ -313,6 +311,18 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 	if err := ko.Unmarshal("", &raw); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
+	if !ko.Exists("river.realtime_workers") {
+		raw.River.RealtimeWorkers = 8
+	}
+	if !ko.Exists("river.push_workers") {
+		raw.River.PushWorkers = 8
+	}
+	if !ko.Exists("river.rescue_after") {
+		raw.River.RescueAfter = "2m"
+	}
+	if !ko.Exists("river.retention") {
+		raw.River.Retention = "168h"
+	}
 	cfg := Config{
 		Service: ServiceConfig{Roles: raw.Service.Roles},
 		Postgres: PostgresConfig{
@@ -357,11 +367,9 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 			PrivateKey:             raw.Push.PrivateKey,
 			AllowInsecureEndpoints: raw.Push.AllowInsecureEndpoints,
 		},
-		Cyclone: CycloneConfig{
-			TxSlots:         raw.Cyclone.TxSlots,
-			RealtimeWorkers: raw.Cyclone.RealtimeWorkers,
-			PushWorkers:     raw.Cyclone.PushWorkers,
-			MaxReclaims:     raw.Cyclone.MaxReclaims,
+		River: RiverConfig{
+			RealtimeWorkers: raw.River.RealtimeWorkers,
+			PushWorkers:     raw.River.PushWorkers,
 		},
 		Inbox: InboxConfig{
 			PageSize:    raw.Inbox.PageSize,
@@ -423,8 +431,11 @@ func ParseConfig(ko *koanf.Koanf) (Config, error) {
 	if cfg.Bridge.SwapWait, err = time.ParseDuration(raw.Bridge.SwapWait); err != nil {
 		return Config{}, fmt.Errorf("bridge.swap_wait: %w", err)
 	}
-	if cfg.Cyclone.Retention, err = time.ParseDuration(raw.Cyclone.Retention); err != nil {
-		return Config{}, fmt.Errorf("cyclone.retention: %w", err)
+	if cfg.River.RescueAfter, err = time.ParseDuration(raw.River.RescueAfter); err != nil {
+		return Config{}, fmt.Errorf("river.rescue_after: %w", err)
+	}
+	if cfg.River.Retention, err = time.ParseDuration(raw.River.Retention); err != nil {
+		return Config{}, fmt.Errorf("river.retention: %w", err)
 	}
 	if cfg.Inbox.CursorTTL, err = time.ParseDuration(raw.Inbox.CursorTTL); err != nil {
 		return Config{}, fmt.Errorf("inbox.cursor_ttl: %w", err)
@@ -460,11 +471,16 @@ func (c Config) Validate() error {
 	if c.Postgres.DSN == "" {
 		return fmt.Errorf("postgres.dsn is empty")
 	}
-	if c.Postgres.MaxConns < int32(c.Cyclone.TxSlots+6) {
-		return fmt.Errorf("postgres.max_conns=%d is below tx_slots+6=%d", c.Postgres.MaxConns, c.Cyclone.TxSlots+6)
+	if c.Postgres.MaxConns < 1 {
+		return fmt.Errorf("postgres.max_conns must be positive")
 	}
-	if c.Cyclone.TxSlots < 1 || c.Cyclone.RealtimeWorkers < 1 || c.Cyclone.PushWorkers < 1 {
-		return fmt.Errorf("cyclone worker counts must be positive")
+	if c.HasRole("worker") {
+		if c.River.RealtimeWorkers < 1 || c.River.PushWorkers < 1 {
+			return fmt.Errorf("river worker counts must be positive")
+		}
+		if c.River.RescueAfter <= 30*time.Second || c.River.Retention <= 0 {
+			return fmt.Errorf("river.rescue_after must exceed 30s and river.retention must be positive")
+		}
 	}
 	if c.Policy.VoucherReceived.DisplayWait <= 0 {
 		return fmt.Errorf("display wait must be positive")

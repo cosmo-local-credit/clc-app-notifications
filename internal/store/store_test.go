@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/wafer-labs/cyclone"
 )
 
 func TestLoadQueries(t *testing.T) {
@@ -344,7 +343,7 @@ func openStore(t *testing.T) (*Store, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := cyclone.Migrate(ctx, pool); err != nil {
+	if err := MigrateRiver(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	if err := Migrate(ctx, pool, migrationsDir(t)); err != nil {

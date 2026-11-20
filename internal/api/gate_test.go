@@ -23,7 +23,6 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/util"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/wafer-labs/cyclone"
 )
 
 type (
@@ -151,7 +150,7 @@ func openGate(t *testing.T) gateFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := cyclone.Migrate(ctx, pool); err != nil {
+	if err := store.MigrateRiver(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	_, file, _, _ := runtime.Caller(0)
@@ -178,7 +177,7 @@ func openGate(t *testing.T) gateFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := New(slog.New(slog.DiscardHandler), pool, pg, testDirectory{}, nil, util.Config{
+	server, err := New(slog.New(slog.DiscardHandler), pool, pg, testDirectory{}, util.Config{
 		API:     util.APIConfig{PublicKey: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: raw})), Environment: "test"},
 		Push:    util.PushConfig{Version: "v1", PublicKey: "public", PrivateKey: "private"},
 		Inbox:   util.InboxConfig{PageSize: 50, CursorTTL: time.Hour, FeedVersion: 1},

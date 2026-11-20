@@ -9,155 +9,131 @@ import (
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/wafer-labs/cyclone"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+	"github.com/robfig/cron/v3"
 )
 
-// New builds the fanout graph. It does not migrate or start workers.
-func New(o Opts) *Worker {
-	w := &Worker{
-		lo:        o.Logger,
-		pg:        o.Store,
-		realtime:  o.Realtime,
-		push:      o.Push,
-		directory: o.Directory,
-	}
-	if w.lo == nil {
-		w.lo = slog.Default()
-	}
-	w.tryInApp = cyclone.NewStep("notification.in_app", w.TryInApp,
-		cyclone.WithQueue("realtime"), cyclone.WithMaxAttempts(3), cyclone.WithTimeout(10*time.Second))
-	w.dispatch = cyclone.NewStep2("notification.dispatch", w.Dispatch,
-		cyclone.WithQueue("realtime"), cyclone.WithMaxAttempts(5), cyclone.WithTimeout(10*time.Second))
-	w.sendPush = cyclone.NewAction("notification.push", w.SendPush,
-		cyclone.WithQueue("push"), cyclone.WithMaxAttempts(10), cyclone.WithTimeout(15*time.Second),
-		cyclone.WithBackoff(func(attempt int) time.Duration {
-			return min(30*time.Second, time.Second<<min(attempt, 5))
-		}))
-	w.reconcile = cyclone.NewAction("notification.reconcile", w.Reconcile,
-		cyclone.WithQueue("maintenance"), cyclone.WithMaxAttempts(5), cyclone.WithTimeout(10*time.Second))
-	w.pruneSwaps = cyclone.NewAction("notification.prune_swaps", w.PruneSwaps,
-		cyclone.WithQueue("maintenance"), cyclone.WithMaxAttempts(5), cyclone.WithTimeout(30*time.Second))
-	w.Fanout = cyclone.Define("notification.fanout", w.buildFanout)
-	w.delivery = cyclone.Define("notification.delivery", func(b *cyclone.Builder, in DeliveryInput) error {
-		w.sendPush.Do(b, cyclone.Lit(in), cyclone.ID("send"))
-		return nil
-	})
-	return w
+type jobWorker[T river.JobArgs] struct {
+	river.WorkerDefaults[T]
+	timeout time.Duration
+	work    func(context.Context, *river.Job[T]) error
 }
 
-// Bootstrap migrates, constructs the Cyclone client, and validates the fanout.
-func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapOpts) error {
-	if pool == nil || w.pg == nil || w.Fanout == nil {
-		return fmt.Errorf("worker is incomplete")
+const (
+	realtimeQueue    = "realtime"
+	pushQueue        = "push"
+	maintenanceQueue = "maintenance"
+)
+
+// New creates the notification worker without connecting to Postgres.
+func New(o Opts) *Worker {
+	if o.Logger == nil {
+		o.Logger = slog.Default()
 	}
-	w.pool = pool
+	return &Worker{lo: o.Logger, pg: o.Store, realtime: o.Realtime, push: o.Push, directory: o.Directory}
+}
+
+// Bootstrap applies migrations and configures an insert-only or full River client.
+func (w *Worker) Bootstrap(ctx context.Context, pool *pgxpool.Pool, o BootstrapOpts) error {
+	if pool == nil || w.pg == nil {
+		return fmt.Errorf("worker requires a pool and store")
+	}
 	if o.Migrations != "" {
 		if err := store.Migrate(ctx, pool, o.Migrations); err != nil {
 			return err
 		}
 	}
-	if err := cyclone.Migrate(ctx, pool); err != nil {
+	if err := store.MigrateRiver(ctx, pool); err != nil {
 		return err
 	}
-	opts := []cyclone.ClientOption{cyclone.WithLogger(w.lo)}
+	cfg := &river.Config{Logger: w.lo}
 	if o.Handlers {
 		if w.realtime == nil || w.push == nil || w.directory == nil {
 			return fmt.Errorf("worker handlers require realtime, push, and an approved-user directory")
 		}
-		if o.TxSlots < 1 || o.RealtimeWorkers < 1 || o.PushWorkers < 1 {
-			return fmt.Errorf("worker counts must be positive")
+		cfg.Workers = river.NewWorkers()
+		river.AddWorker(cfg.Workers, &jobWorker[FanoutInput]{timeout: 10 * time.Second, work: w.tryInApp})
+		river.AddWorker(cfg.Workers, &jobWorker[dispatchArgs]{timeout: 10 * time.Second, work: w.dispatch})
+		river.AddWorker(cfg.Workers, &pushWorker{service: w})
+		river.AddWorker(cfg.Workers, &jobWorker[reconcileArgs]{timeout: 10 * time.Second, work: w.reconcile})
+		river.AddWorker(cfg.Workers, &jobWorker[pruneSwapsArgs]{timeout: 30 * time.Second, work: w.pruneSwaps})
+		cfg.Queues = map[string]river.QueueConfig{
+			realtimeQueue:    {MaxWorkers: o.RealtimeWorkers},
+			pushQueue:        {MaxWorkers: o.PushWorkers},
+			maintenanceQueue: {MaxWorkers: 1},
 		}
-		opts = append(opts,
-			cyclone.WithHandlers(w.tryInApp, w.dispatch, w.sendPush, w.reconcile, w.pruneSwaps),
-			cyclone.WithWorkerQueues(map[string]int{
-				"realtime":    o.RealtimeWorkers,
-				"push":        o.PushWorkers,
-				"maintenance": 1,
-			}),
-			cyclone.WithTxSlots(o.TxSlots),
-			cyclone.WithMaxReclaims(o.MaxReclaims),
-			cyclone.WithRetentionSweep(cyclone.RetentionConfig{DefaultAge: o.Retention}),
-			cyclone.WithErrorHandler(func(ctx context.Context, event cyclone.StepEvent, err error) {
-				w.lo.WarnContext(ctx, "notification step failed", "kind", event.Kind,
-					"run_id", event.RunID, "state", event.State, "attempt", event.Attempt, "error", err)
-			}),
-		)
+		cfg.JobTimeout = 30 * time.Second
+		cfg.RescueStuckJobsAfter = o.RescueAfter
+		cfg.CancelledJobRetentionPeriod = o.Retention
+		cfg.CompletedJobRetentionPeriod = o.Retention
+		cfg.DiscardedJobRetentionPeriod = o.Retention
+		daily, err := cron.ParseStandard("CRON_TZ=UTC @daily")
+		if err != nil {
+			return err
+		}
+		cfg.PeriodicJobs = []*river.PeriodicJob{
+			river.NewPeriodicJob(river.PeriodicInterval(time.Minute), func() (river.JobArgs, *river.InsertOpts) {
+				return reconcileArgs{}, nil
+			}, &river.PeriodicJobOpts{ID: (reconcileArgs{}).Kind(), RunOnStart: true}),
+			river.NewPeriodicJob(daily, func() (river.JobArgs, *river.InsertOpts) {
+				return pruneSwapsArgs{}, nil
+			}, &river.PeriodicJobOpts{ID: (pruneSwapsArgs{}).Kind(), RunOnStart: true}),
+		}
 	}
-	client, err := cyclone.New(pool, opts...)
+	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
 	if err != nil {
 		return err
 	}
-	w.client = client
-	if err := w.Fanout.Validate(ctx, client, FanoutInput{
-		NotificationID: "example", UserID: "example", Severity: "medium", AckWait: 15 * time.Second,
-	}); err != nil {
-		return err
-	}
-	if o.Handlers {
-		if err := w.delivery.Validate(ctx, client, DeliveryInput{DeliveryID: "example"}); err != nil {
-			return err
-		}
-		_, err := cyclone.ScheduleAction(ctx, client, "@every 1m", w.reconcile, struct{}{},
-			cyclone.WithScheduleID("notification.reconcile"))
-		if err != nil {
-			return fmt.Errorf("schedule delivery reconciliation: %w", err)
-		}
-		_, err = cyclone.ScheduleAction(ctx, client, "@daily", w.pruneSwaps, struct{}{},
-			cyclone.WithScheduleID("notification.prune_swaps"))
-		if err != nil {
-			return fmt.Errorf("schedule swap prune: %w", err)
-		}
-	}
+	w.client, w.pool, w.handlers = client, pool, o.Handlers
 	return nil
 }
 
-// Shutdown drains Cyclone before its database pool closes.
-func (w *Worker) Shutdown(ctx context.Context) error {
-	if w.client == nil {
-		return nil
-	}
-	return w.client.Shutdown(ctx)
-}
-
-// Start runs the worker loops. A producer client returns ErrProducerOnly.
+// Start launches River's background worker loops.
 func (w *Worker) Start(ctx context.Context) error {
-	if w.client == nil {
-		return fmt.Errorf("worker is not bootstrapped")
+	if w.client == nil || !w.handlers {
+		return fmt.Errorf("worker handlers are not configured")
 	}
 	return w.client.Start(ctx)
 }
 
-// Client returns the Cyclone client. API signals use it after Bootstrap.
-func (w *Worker) Client() *cyclone.Client {
-	return w.client
+// Shutdown drains workers before the database pool closes.
+func (w *Worker) Shutdown(ctx context.Context) error {
+	if w.client == nil || !w.handlers {
+		return nil
+	}
+	return w.client.Stop(ctx)
 }
 
-// Submit inserts the fanout run in the caller transaction.
-func (w *Worker) Submit(ctx context.Context, tx pgx.Tx, in FanoutInput) (cyclone.RunID, error) {
-	if w.client == nil || w.Fanout == nil {
-		return "", fmt.Errorf("worker is not bootstrapped")
-	}
-	handle, err := w.Fanout.SubmitTx(ctx, w.client, tx, in)
-	if err != nil {
-		return "", err
-	}
-	return handle.ID(), nil
-}
-
-// PublishWakeups wakes workers after the caller commits. A publish failure stays logged.
-func (w *Worker) PublishWakeups(ctx context.Context, wakeups *cyclone.Wakeups) {
+// Submit inserts the initial job in the caller's transaction.
+func (w *Worker) Submit(ctx context.Context, tx pgx.Tx, in FanoutInput) error {
 	if w.client == nil {
-		return
+		return fmt.Errorf("worker is not bootstrapped")
 	}
-	w.client.PublishWakeups(ctx, wakeups)
+	_, err := w.client.InsertTx(ctx, tx, in, nil)
+	return err
 }
 
-func (w *Worker) buildFanout(b *cyclone.Builder, in FanoutInput) error {
-	attempted := w.tryInApp.Do(b, cyclone.Lit(in), cyclone.ID("in_app"))
-	ack := cyclone.WaitAny[DisplayAck](b, []string{"displayed", "absent"},
-		cyclone.After(attempted),
-		cyclone.WithMaxWait(in.AckWait),
-	)
-	w.dispatch.Do(b, cyclone.Join2(attempted, ack), cyclone.ID("dispatch"))
-	return nil
+func (w *jobWorker[T]) Timeout(*river.Job[T]) time.Duration { return w.timeout }
+
+func (w *jobWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
+	return w.work(ctx, job)
+}
+
+// completeJob commits the job and its application changes together.
+func completeJob[T river.JobArgs](ctx context.Context, pool *pgxpool.Pool, job *river.Job[T], write func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		completed, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		if completed.State != rivertype.JobStateCompleted || completed.Attempt != job.Attempt {
+			return fmt.Errorf("job %d attempt %d no longer owns completion", job.ID, job.Attempt)
+		}
+		return nil
+	})
 }

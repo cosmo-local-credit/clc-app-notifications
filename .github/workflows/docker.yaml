@@ -16,16 +16,6 @@ jobs:
       contents: read
       packages: write
     steps:
-      # GITHUB_TOKEN has no access to the private wafer-labs/cyclone module.
-      - name: Check the Cyclone token
-        env:
-          CYCLONE_READ_TOKEN: ${{ secrets.CYCLONE_READ_TOKEN }}
-        run: |
-          if [ -z "$CYCLONE_READ_TOKEN" ]; then
-            echo "Set CYCLONE_READ_TOKEN to a token that can read wafer-labs/cyclone." >&2
-            exit 1
-          fi
-
       - name: Check out repo
         uses: actions/checkout@v6
 
@@ -54,8 +44,6 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
-          secrets: |
-            github_token=${{ secrets.CYCLONE_READ_TOKEN }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: ${{ steps.meta.outputs.tags }}

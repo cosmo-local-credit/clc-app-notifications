@@ -6,11 +6,9 @@ import (
 
 	"github.com/cosmo-local-credit/clc-notifications/internal/authn"
 	"github.com/cosmo-local-credit/clc-notifications/internal/store"
-	"github.com/cosmo-local-credit/clc-notifications/internal/worker"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
-	"github.com/wafer-labs/cyclone"
 )
 
 type (
@@ -84,7 +82,6 @@ func (a *API) ack(c *echo.Context, in store.ReceiptInput, wallet string) error {
 		return fail(http.StatusBadRequest, "E04", "device, registration, or notification id is invalid")
 	}
 	in.TokenHash = hash
-	var result store.ReceiptResult
 	err = a.withTx(c.Request().Context(), func(tx pgx.Tx) error {
 		if wallet != "" {
 			link, err := a.pg.LinkForProof(c.Request().Context(), tx, in.DeviceID, in.RegistrationID, hash)
@@ -95,17 +92,10 @@ func (a *API) ack(c *echo.Context, in store.ReceiptInput, wallet string) error {
 				return fail(http.StatusBadRequest, "E04", "wallet does not match the registration")
 			}
 		}
-		var err error
-		result, err = a.pg.RecordReceipt(c.Request().Context(), tx, in)
-		return mapErr(err)
+		return mapErr(a.pg.RecordReceipt(c.Request().Context(), tx, in))
 	})
 	if err != nil {
 		return err
-	}
-	if result.FirstDisplay && result.RunID != "" {
-		if err := worker.SignalRun(c.Request().Context(), a.client, cyclone.RunID(result.RunID), "displayed"); err != nil {
-			a.lo.Warn("display signal failed", "run_id", result.RunID, "error", err)
-		}
 	}
 	return a.write(c, http.StatusOK, map[string]any{"accepted": true})
 }

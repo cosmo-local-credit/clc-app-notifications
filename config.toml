@@ -7,7 +7,7 @@ shutdown = "20s"
 [postgres]
 # Leave empty. Set NOTIFICATIONS_POSTGRES__DSN.
 dsn = ""
-# At least cyclone.tx_slots plus 6.
+# Shared by notification queries and River jobs.
 max_conns = 20
 
 [core]
@@ -93,12 +93,11 @@ swap_wait = "2s"
 # Deliveries before a pool transfer notifies without a swap.
 swap_wait_attempts = 5
 
-[cyclone]
-tx_slots = 8
+[river]
 realtime_workers = 8
 push_workers = 8
-max_reclaims = 5
-# Go duration for terminal run retention.
+rescue_after = "2m"
+# Go duration for terminal River job retention.
 retention = "168h"
 
 [inbox]

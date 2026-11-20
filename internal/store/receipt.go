@@ -19,30 +19,23 @@ type (
 		ClientShown    *time.Time
 		ClientClicked  *time.Time
 	}
-
-	// ReceiptResult is the committed ACK. FirstDisplay is the first shown or click.
-	ReceiptResult struct {
-		Accepted     bool
-		FirstDisplay bool
-		RunID        string
-	}
 )
 
 // RecordReceipt upserts a device receipt and the first display or read transition.
-func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) (ReceiptResult, error) {
+func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error {
 	link, err := s.scopedLink(ctx, db, in.DeviceID, in.RegistrationID, in.TokenHash)
 	if err != nil {
-		return ReceiptResult{}, err
+		return err
 	}
 	if link.Revoked {
-		return ReceiptResult{Accepted: true}, nil
+		return nil
 	}
-	userID, runID, displayed, read, err := s.lockNotification(ctx, db, in.NotificationID)
+	userID, displayed, read, err := s.lockNotification(ctx, db, in.NotificationID)
 	if err != nil {
-		return ReceiptResult{}, err
+		return err
 	}
 	if userID != link.UserID {
-		return ReceiptResult{}, ErrNotFound
+		return ErrNotFound
 	}
 	now := time.Now().UTC()
 	var receivedAt, shownAt, clickedAt *time.Time
@@ -60,25 +53,25 @@ func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) (Rece
 		in.ClientReceived, in.ClientShown, in.ClientClicked,
 	)
 	if err != nil {
-		return ReceiptResult{}, err
+		return err
 	}
 	first := (in.Shown || in.Clicked) && !displayed
 	changed := first
 	switch {
 	case in.Clicked && !read:
 		if _, err := db.Exec(ctx, s.q.MarkRead, in.NotificationID); err != nil {
-			return ReceiptResult{}, err
+			return err
 		}
 		changed = true
 	case first:
 		if _, err := db.Exec(ctx, s.q.MarkDisplayed, in.NotificationID); err != nil {
-			return ReceiptResult{}, err
+			return err
 		}
 	}
 	if changed {
 		if err := s.appendChange(ctx, db, userID, in.NotificationID, false); err != nil {
-			return ReceiptResult{}, err
+			return err
 		}
 	}
-	return ReceiptResult{Accepted: true, FirstDisplay: first, RunID: runID}, nil
+	return nil
 }
