@@ -41,14 +41,15 @@ type (
 	}
 
 	noteRow struct {
-		ID        string
-		UserID    string
-		Kind      string
-		Title     string
-		Body      string
-		Data      json.RawMessage
-		ReadAt    *time.Time
-		CreatedAt time.Time
+		ID             string
+		UserID         string
+		Kind           string
+		Title          string
+		Body           string
+		Data           json.RawMessage
+		ReadAt         *time.Time
+		HandledInAppAt *time.Time
+		CreatedAt      time.Time
 	}
 
 	receiptRow struct {
@@ -161,7 +162,7 @@ func (s *Store) notesByID(ctx context.Context, db DB, ids []string) (map[string]
 	defer rows.Close()
 	for rows.Next() {
 		var row noteRow
-		if err := rows.Scan(&row.ID, &row.UserID, &row.Kind, &row.Title, &row.Body, &row.Data, &row.ReadAt, &row.CreatedAt); err != nil {
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Kind, &row.Title, &row.Body, &row.Data, &row.ReadAt, &row.HandledInAppAt, &row.CreatedAt); err != nil {
 			return nil, err
 		}
 		out[row.ID] = row
@@ -224,6 +225,7 @@ func messageFor(deviceID, linkID string, revision int64, note noteRow, receipt r
 		ShownAt:        wire.FormatTime(receipt.ShownAt),
 		ClickedAt:      wire.FormatTime(receipt.ClickedAt),
 		ReadAt:         wire.FormatTime(note.ReadAt),
+		HandledInAppAt: wire.FormatTime(note.HandledInAppAt),
 		PushStatus:     status,
 		RegistrationID: linkID,
 		Payload:        payload,

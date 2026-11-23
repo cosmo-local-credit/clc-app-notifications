@@ -40,7 +40,7 @@ LIMIT 1;
 
 -- name: notifications-by-ids
 -- $1 ids
-SELECT id::text, user_id, kind, title, body, data, read_at, created_at
+SELECT id::text, user_id, kind, title, body, data, read_at, handled_in_app_at, created_at
 FROM notifications
 WHERE id::text = ANY($1::text[]);
 

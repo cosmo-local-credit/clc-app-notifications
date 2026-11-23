@@ -23,7 +23,7 @@ SELECT id::text FROM ins;
 
 -- name: lock-notification
 -- $1 id
-SELECT user_id, displayed_at IS NOT NULL, read_at IS NOT NULL
+SELECT user_id, displayed_at IS NOT NULL, read_at IS NOT NULL, handled_in_app_at IS NOT NULL
 FROM notifications
 WHERE id = $1
 FOR UPDATE;
@@ -32,6 +32,12 @@ FOR UPDATE;
 -- $1 id
 UPDATE notifications
 SET displayed_at = COALESCE(displayed_at, now())
+WHERE id = $1;
+
+-- name: mark-handled-in-app
+-- $1 id
+UPDATE notifications
+SET handled_in_app_at = COALESCE(handled_in_app_at, now())
 WHERE id = $1;
 
 -- name: mark-read
@@ -44,6 +50,6 @@ WHERE id = $1;
 -- name: load-notification-view
 -- $1 id
 SELECT id::text, user_id, kind, severity, title, body, data,
-       displayed_at, read_at, delivery_expires_at, created_at
+       displayed_at, read_at, handled_in_app_at, delivery_expires_at, created_at
 FROM notifications
 WHERE id = $1;

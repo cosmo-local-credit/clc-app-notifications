@@ -24,6 +24,7 @@ type (
 		Read              bool
 		DisplayedAt       *time.Time
 		ReadAt            *time.Time
+		HandledInAppAt    *time.Time
 		DeliveryExpiresAt time.Time
 		CreatedAt         time.Time
 	}
@@ -57,7 +58,7 @@ func (s *Store) LoadNotification(ctx context.Context, db DB, id string) (Notific
 	var n Notification
 	err := db.QueryRow(ctx, s.q.LoadNotificationView, id).Scan(
 		&n.ID, &n.UserID, &n.Kind, &n.Severity, &n.Title, &n.Body, &n.Data,
-		&n.DisplayedAt, &n.ReadAt, &n.DeliveryExpiresAt, &n.CreatedAt,
+		&n.DisplayedAt, &n.ReadAt, &n.HandledInAppAt, &n.DeliveryExpiresAt, &n.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Notification{}, ErrNotFound
@@ -70,10 +71,10 @@ func (s *Store) LoadNotification(ctx context.Context, db DB, id string) (Notific
 	return n, nil
 }
 
-// LockNotificationState locks the row and reports whether it was displayed.
+// LockNotificationState locks the row and reports whether fallback delivery is resolved.
 func (s *Store) LockNotificationState(ctx context.Context, db DB, id string) (bool, error) {
-	_, displayed, _, err := s.lockNotification(ctx, db, id)
-	return displayed, err
+	_, displayed, _, handled, err := s.lockNotification(ctx, db, id)
+	return displayed || handled, err
 }
 
 // LatestRevision is the newest sync revision for one notification. Zero means none.
@@ -86,12 +87,12 @@ func (s *Store) LatestRevision(ctx context.Context, db DB, userID, notificationI
 	return revision, err
 }
 
-func (s *Store) lockNotification(ctx context.Context, db DB, id string) (userID string, displayed, read bool, err error) {
-	err = db.QueryRow(ctx, s.q.LockNotification, id).Scan(&userID, &displayed, &read)
+func (s *Store) lockNotification(ctx context.Context, db DB, id string) (userID string, displayed, read, handled bool, err error) {
+	err = db.QueryRow(ctx, s.q.LockNotification, id).Scan(&userID, &displayed, &read, &handled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return userID, displayed, read, err
+	return userID, displayed, read, handled, err
 }
 
 func (s *Store) appendChange(ctx context.Context, db DB, userID, notificationID string, deleted bool) error {

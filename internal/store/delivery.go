@@ -33,6 +33,7 @@ type (
 		Data              json.RawMessage
 		CreatedAt         time.Time
 		DisplayedAt       *time.Time
+		HandledInAppAt    *time.Time
 		DeviceID          string
 		PushEnabled       bool
 		DeviceDisabledAt  *time.Time
@@ -97,7 +98,7 @@ func (s *Store) LoadPushSend(ctx context.Context, db DB, id string) (PushSend, e
 	var keys json.RawMessage
 	err := db.QueryRow(ctx, s.q.LoadPushDelivery, id).Scan(
 		&d.ID, &d.NotificationID, &d.Status, &d.NotAfter, &linkID, &targetID,
-		&d.UserID, &d.Kind, &d.Title, &d.Body, &d.Data, &d.CreatedAt, &d.DisplayedAt, &d.DeliveryExpiresAt,
+		&d.UserID, &d.Kind, &d.Title, &d.Body, &d.Data, &d.CreatedAt, &d.DisplayedAt, &d.HandledInAppAt, &d.DeliveryExpiresAt,
 		&deviceID, &pushEnabled, &d.DeviceDisabledAt,
 		&linkUser, &wallet, &generation, &d.LinkRevokedAt,
 		&subID, &endpoint, &keys, &version, &d.SubDisabledAt, &d.KindDeclared,
@@ -190,7 +191,7 @@ func (d PushSend) StopStatus(now time.Time) (string, bool) {
 	if !now.Before(d.NotAfter) || !now.Before(d.DeliveryExpiresAt) {
 		return "expired", true
 	}
-	if d.DisplayedAt != nil || d.DeviceID == "" || d.SubscriptionID == "" || d.LinkUserID == "" {
+	if d.DisplayedAt != nil || d.HandledInAppAt != nil || d.DeviceID == "" || d.SubscriptionID == "" || d.LinkUserID == "" {
 		return "suppressed", true
 	}
 	if d.DeviceDisabledAt != nil || !d.PushEnabled || d.LinkRevokedAt != nil || d.LinkUserID != d.UserID || d.SubDisabledAt != nil || !d.KindDeclared {

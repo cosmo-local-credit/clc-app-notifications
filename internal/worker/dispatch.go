@@ -21,7 +21,7 @@ func (w *Worker) dispatch(ctx context.Context, job *river.Job[dispatchArgs]) err
 	if err != nil {
 		return err
 	}
-	if note.Displayed || !note.DeliveryExpiresAt.After(time.Now()) {
+	if note.Displayed || note.HandledInAppAt != nil || !note.DeliveryExpiresAt.After(time.Now()) {
 		return nil
 	}
 	if err := w.requireApproved(ctx, note.UserID); err != nil {
@@ -36,14 +36,14 @@ func (w *Worker) dispatch(ctx context.Context, job *river.Job[dispatchArgs]) err
 	}
 
 	return completeJob(ctx, w.pool, job, func(tx pgx.Tx) error {
-		displayed, err := w.pg.LockNotificationState(ctx, tx, note.ID)
+		resolved, err := w.pg.LockNotificationState(ctx, tx, note.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if displayed || !note.DeliveryExpiresAt.After(time.Now()) {
+		if resolved || !note.DeliveryExpiresAt.After(time.Now()) {
 			return nil
 		}
 		for _, sub := range subs {
