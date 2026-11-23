@@ -85,6 +85,7 @@ type (
 		ShownAt        string `json:"shownAt,omitempty"`
 		ClickedAt      string `json:"clickedAt,omitempty"`
 		ReadAt         string `json:"readAt,omitempty"`
+		HandledInAppAt string `json:"handledInAppAt,omitempty"`
 		PushStatus     string `json:"pushStatus"`
 		RegistrationID string `json:"registrationId,omitempty"`
 	}

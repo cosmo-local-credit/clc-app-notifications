@@ -16,6 +16,7 @@ type (
 		LockNotification           string `query:"lock-notification"`
 		MarkDisplayed              string `query:"mark-displayed"`
 		MarkRead                   string `query:"mark-read"`
+		MarkHandledInApp           string `query:"mark-handled-in-app"`
 		LoadNotificationView       string `query:"load-notification-view"`
 		LockInstallation           string `query:"lock-installation"`
 		LockUser                   string `query:"lock-user"`

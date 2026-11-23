@@ -21,7 +21,7 @@ func (w *Worker) tryInApp(ctx context.Context, job *river.Job[FanoutInput]) erro
 	if err != nil {
 		return err
 	}
-	if note.Displayed || !note.DeliveryExpiresAt.After(time.Now()) {
+	if note.Displayed || note.HandledInAppAt != nil || !note.DeliveryExpiresAt.After(time.Now()) {
 		return nil
 	}
 	if err := w.requireApproved(ctx, note.UserID); err != nil {

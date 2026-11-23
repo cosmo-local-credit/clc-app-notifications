@@ -37,10 +37,12 @@ func TestFanoutAbsentSubscriberDispatchesImmediately(t *testing.T) {
 
 func TestFanoutPresentSubscriberWaitsForDisplay(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		shown bool
+		name    string
+		shown   bool
+		handled bool
 	}{
 		{name: "shown ACK suppresses fallback", shown: true},
+		{name: "handled-in-app ACK suppresses fallback", handled: true},
 		{name: "received-only ACK allows fallback"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,6 +64,7 @@ func TestFanoutPresentSubscriberWaitsForDisplay(t *testing.T) {
 					TokenHash:      make([]byte, 32),
 					Received:       true,
 					Shown:          tc.shown,
+					HandledInApp:   tc.handled,
 				})
 			}))
 			f.waitForState(t, dispatchID, "completed")
@@ -69,7 +72,7 @@ func TestFanoutPresentSubscriberWaitsForDisplay(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, job.AttemptedAt)
 			require.False(t, job.AttemptedAt.Before(job.ScheduledAt), "dispatch preceded the display deadline")
-			if tc.shown {
+			if tc.shown || tc.handled {
 				require.Empty(t, f.deliveryStatuses(t, note.ID))
 				require.Zero(t, sender.calls.Load())
 			} else {

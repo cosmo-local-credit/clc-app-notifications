@@ -24,6 +24,7 @@ type (
 
 	pushWorker struct {
 		river.WorkerDefaults[deliveryArgs]
+
 		service *Worker
 	}
 )
@@ -63,6 +64,18 @@ func (w *Worker) sendPush(ctx context.Context, job *river.Job[deliveryArgs]) err
 			return w.finishPush(ctx, job, delivery, "suppressed", "")
 		}
 		return err
+	}
+	// Recheck after the directory read so a foreground receipt received while
+	// checking approval suppresses this attempt before the provider is called.
+	delivery, err = w.pg.LoadPushSend(ctx, w.pool, job.Args.DeliveryID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if status, stop := delivery.StopStatus(time.Now()); stop {
+		return w.finishPush(ctx, job, delivery, status, "")
 	}
 	deadline := delivery.NotAfter
 	if delivery.DeliveryExpiresAt.Before(deadline) {

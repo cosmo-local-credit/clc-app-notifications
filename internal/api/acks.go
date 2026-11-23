@@ -18,6 +18,7 @@ type (
 		NotificationID      string `json:"notificationId"`
 		ReceivedAt          string `json:"receivedAt"`
 		ShownAt             string `json:"shownAt"`
+		HandledInApp        bool   `json:"handledInApp"`
 		WalletAddressTarget string `json:"walletAddressTarget"`
 	}
 
@@ -48,6 +49,7 @@ func (a *API) ackDelivery(c *echo.Context) error {
 		DeviceID:       body.DeviceID,
 		Received:       true,
 		Shown:          body.ShownAt != "",
+		HandledInApp:   body.HandledInApp,
 		ClientReceived: received,
 		ClientShown:    shown,
 	}, body.WalletAddressTarget)

@@ -32,6 +32,7 @@ SELECT
     n.data,
     n.created_at,
     n.displayed_at,
+    n.handled_in_app_at,
     n.delivery_expires_at,
     dev.device_id,
     dev.push_enabled,
@@ -98,6 +99,7 @@ WHERE l.user_id = $1
 SELECT
     CASE
         WHEN d.status <> 'queued' THEN d.status
+        WHEN n.handled_in_app_at IS NOT NULL THEN 'suppressed'
         WHEN r.state = 'cancelled' THEN 'cancelled'
         WHEN r.state IN ('discarded', 'completed') OR (d.river_job_id IS NOT NULL AND r.id IS NULL)
             THEN CASE WHEN d.not_after <= now() THEN 'expired' ELSE 'failed' END
@@ -105,6 +107,7 @@ SELECT
     END,
     d.accepted_at
 FROM notification_deliveries d
+JOIN notifications n ON n.id = d.notification_id
 LEFT JOIN LATERAL (
     SELECT id, state FROM river_job
     WHERE id = d.river_job_id AND d.status = 'queued'
@@ -117,6 +120,7 @@ ORDER BY d.created_at;
 SELECT d.notification_id::text,
     CASE
         WHEN d.status <> 'queued' THEN d.status
+        WHEN n.handled_in_app_at IS NOT NULL THEN 'suppressed'
         WHEN r.state = 'cancelled' THEN 'cancelled'
         WHEN r.state IN ('discarded', 'completed') OR (d.river_job_id IS NOT NULL AND r.id IS NULL)
             THEN CASE WHEN d.not_after <= now() THEN 'expired' ELSE 'failed' END
@@ -124,6 +128,7 @@ SELECT d.notification_id::text,
     END,
     d.accepted_at
 FROM notification_deliveries d
+JOIN notifications n ON n.id = d.notification_id
 LEFT JOIN LATERAL (
     SELECT id, state FROM river_job
     WHERE id = d.river_job_id AND d.status = 'queued'
@@ -135,11 +140,13 @@ ORDER BY d.created_at;
 WITH selected AS (
     SELECT d.id,
         CASE
+            WHEN n.handled_in_app_at IS NOT NULL THEN 'suppressed'
             WHEN r.state = 'cancelled' THEN 'cancelled'
             WHEN d.not_after <= now() THEN 'expired'
             ELSE 'failed'
         END AS status
     FROM notification_deliveries d
+    JOIN notifications n ON n.id = d.notification_id
     LEFT JOIN LATERAL (
         SELECT id, state FROM river_job WHERE id = d.river_job_id
     ) r ON true

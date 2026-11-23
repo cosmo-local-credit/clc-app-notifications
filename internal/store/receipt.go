@@ -6,7 +6,7 @@ import (
 )
 
 type (
-	// ReceiptInput is one device report. Server time controls display suppression.
+	// ReceiptInput is one device report. Server time controls fallback suppression.
 	ReceiptInput struct {
 		NotificationID string
 		RegistrationID string
@@ -15,13 +15,14 @@ type (
 		Received       bool
 		Shown          bool
 		Clicked        bool
+		HandledInApp   bool
 		ClientReceived *time.Time
 		ClientShown    *time.Time
 		ClientClicked  *time.Time
 	}
 )
 
-// RecordReceipt upserts a device receipt and the first display or read transition.
+// RecordReceipt records delivery handling separately from display and read transitions.
 func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error {
 	link, err := s.scopedLink(ctx, db, in.DeviceID, in.RegistrationID, in.TokenHash)
 	if err != nil {
@@ -30,7 +31,7 @@ func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error
 	if link.Revoked {
 		return nil
 	}
-	userID, displayed, read, err := s.lockNotification(ctx, db, in.NotificationID)
+	userID, displayed, read, handled, err := s.lockNotification(ctx, db, in.NotificationID)
 	if err != nil {
 		return err
 	}
@@ -38,7 +39,7 @@ func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error
 		return ErrNotFound
 	}
 	now := time.Now().UTC()
-	var receivedAt, shownAt, clickedAt *time.Time
+	var receivedAt, shownAt, clickedAt, handledAt *time.Time
 	if in.Received {
 		receivedAt = &now
 	}
@@ -48,9 +49,12 @@ func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error
 	if in.Clicked {
 		clickedAt = &now
 	}
+	if in.HandledInApp {
+		handledAt = &now
+	}
 	_, err = db.Exec(ctx, s.q.UpsertReceipt,
 		in.NotificationID, link.ID, receivedAt, shownAt, clickedAt,
-		in.ClientReceived, in.ClientShown, in.ClientClicked,
+		in.ClientReceived, in.ClientShown, in.ClientClicked, handledAt,
 	)
 	if err != nil {
 		return err
@@ -67,6 +71,12 @@ func (s *Store) RecordReceipt(ctx context.Context, db DB, in ReceiptInput) error
 		if _, err := db.Exec(ctx, s.q.MarkDisplayed, in.NotificationID); err != nil {
 			return err
 		}
+	}
+	if in.HandledInApp && !handled {
+		if _, err := db.Exec(ctx, s.q.MarkHandledInApp, in.NotificationID); err != nil {
+			return err
+		}
+		changed = true
 	}
 	if changed {
 		if err := s.appendChange(ctx, db, userID, in.NotificationID, false); err != nil {

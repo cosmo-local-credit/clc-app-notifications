@@ -157,12 +157,18 @@ cookie is host-only. Browser requests need `credentials: "include"` and the
 | `POST /devices/unlink-wallet`        | Unlink the registration. |
 | `POST /devices/disable`              | Stop delivery to the installation. |
 | `POST /devices/refresh-subscription` | Replace the push subscription. |
-| `POST /acks/delivery`                | Record receipt or display. Display cancels the push. |
+| `POST /acks/delivery`                | Record receipt, display or in-app handling. Display/handling cancels the push. |
 | `POST /acks/click`                   | Record a click. |
 | `POST /inbox/sync`                   | Get the next inbox page. |
 | `POST /realtime/token`               | Get a Centrifugo token. |
 
 Each response uses the envelope in [`pkg/api`](pkg/api/api.go).
+
+`acks/delivery` accepts optional `handledInApp: true` when the visible app is
+already showing the corresponding Activity section. The server records
+`handledInAppAt` separately from display and read receipts, stops fallback push,
+and includes that timestamp in inbox sync. A received-only acknowledgement still
+allows fallback. Notifications already sent to a push provider may still arrive.
 
 ### Kinds a device can parse
 
