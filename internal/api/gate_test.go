@@ -188,7 +188,7 @@ func openGate(t *testing.T) gateFixture {
 		t.Fatal(err)
 	}
 	session, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
-		"userId": 42, "ethereumAddress": gateWallet, "exp": time.Now().Add(time.Hour).Unix(),
+		"userId": 42, "ethereumAddress": gateWallet, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 	}).SignedString(private)
 	if err != nil {
 		t.Fatal(err)

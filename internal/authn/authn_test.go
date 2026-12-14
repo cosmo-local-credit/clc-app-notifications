@@ -71,8 +71,17 @@ func TestParseSession(t *testing.T) {
 		return signed
 	}
 	address := "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed"
+	for _, issued := range []*jwt.NumericDate{nil, jwt.NewNumericDate(now.Add(-29 * 24 * time.Hour)), jwt.NewNumericDate(now.Add(time.Minute))} {
+		_, err := ParseSession(sign(userClaims{
+			RegisteredClaims: jwt.RegisteredClaims{IssuedAt: issued, ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
+			UserID:           42, EthereumAddress: address,
+		}), public, now)
+		if !errors.Is(err, ErrSession) {
+			t.Fatal("accepted invalid or legacy session")
+		}
+	}
 	session, err := ParseSession(sign(userClaims{
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
 		UserID:           42,
 		EthereumAddress:  address,
 		Role:             "USER",
@@ -81,7 +90,7 @@ func TestParseSession(t *testing.T) {
 		t.Fatalf("session = %+v, %v", session, err)
 	}
 	_, err = ParseSession(sign(userClaims{
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
 		UserID:           42,
 		EthereumAddress:  address,
 		Service:          true,
@@ -90,7 +99,7 @@ func TestParseSession(t *testing.T) {
 		t.Fatalf("service token err = %v", err)
 	}
 	_, err = ParseSession(sign(userClaims{
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(-time.Minute))},
+		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(-time.Minute))},
 		UserID:           42,
 		EthereumAddress:  address,
 	}), public, now)
@@ -98,7 +107,7 @@ func TestParseSession(t *testing.T) {
 		t.Fatalf("expired err = %v", err)
 	}
 	_, err = ParseSession(sign(userClaims{
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
 		EthereumAddress:  address,
 	}), public, now)
 	if !errors.Is(err, ErrSession) {

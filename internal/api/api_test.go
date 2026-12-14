@@ -71,7 +71,7 @@ func TestRealtimeTokenIdentifiesOwnerAndPublicEndpoint(t *testing.T) {
 	server, private := testAPI(t)
 	token, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
 		"userId": 42, "ethereumAddress": "0x1111111111111111111111111111111111111111",
-		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 	}).SignedString(private)
 	if err != nil {
 		t.Fatal(err)
