@@ -80,7 +80,9 @@ func ParseSession(token string, key ed25519.PublicKey, now time.Time) (Session, 
 	if claims.Service {
 		return Session{}, ErrServiceToken
 	}
-	if claims.UserID == 0 || claims.ExpiresAt == nil {
+	if claims.UserID == 0 || claims.ExpiresAt == nil || claims.IssuedAt == nil ||
+		claims.IssuedAt.After(now) || !claims.ExpiresAt.After(claims.IssuedAt.Time) ||
+		claims.ExpiresAt.Sub(claims.IssuedAt.Time) > 2*time.Hour {
 		return Session{}, ErrSession
 	}
 	address, err := CanonicalAddress(claims.EthereumAddress)
